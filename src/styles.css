@@ -700,3 +700,55 @@ body {
 .side-head #theme {
   color: var(--muted);
 }
+
+/* ---- reconnect button on dead tabs ---- */
+.tab-reconnect {
+  background: none;
+  border: none;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  padding: 0 2px;
+}
+.tab-reconnect:hover {
+  filter: brightness(1.2);
+}
+
+/* ---- scrollback search bar ---- */
+.searchbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+.searchbar.hidden {
+  display: none;
+}
+#searchInput {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font: inherit;
+}
+#searchInput:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.searchbar button {
+  background: var(--line);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  padding: 5px 9px;
+  font: inherit;
+  cursor: pointer;
+}
+.searchbar button:hover {
+  border-color: var(--accent);
+}

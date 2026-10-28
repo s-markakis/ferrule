@@ -1,6 +1,7 @@
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
+import { SearchAddon } from "@xterm/addon-search";
 import { invoke } from "@tauri-apps/api/core";
 import type { Spec } from "./types";
 import { specTitle } from "./types";
@@ -12,9 +13,9 @@ import { termTheme } from "./theme";
 export interface SessionHooks {
   // Keystrokes — the manager may fan these out to a broadcast group.
   onInput: (data: string) => void;
-  // A paste; return true if it was intercepted (the guard will handle it) so
-  // the terminal's own paste is suppressed.
-  onPaste: (text: string) => boolean;
+  // A paste (⌘V or right-click). The manager applies the paste-guard and
+  // sends it (normalizing newlines); the terminal's own paste is suppressed.
+  onPaste: (text: string) => void;
   // The detected device type changed.
   onDevice: (device: Device) => void;
 }
@@ -23,18 +24,16 @@ export interface SessionHooks {
 // shows exactly one container at a time.
 export class Session {
   readonly id: string;
-  readonly spec: Spec;
+  spec: Spec;
   readonly title: string;
   readonly term: Terminal;
   readonly el: HTMLDivElement;
   device: Device = "unknown";
 
   private readonly fit: FitAddon;
+  private readonly search: SearchAddon;
   private readonly onDevice: (device: Device) => void;
-  // Streaming decoder so a multi-byte char split across reads is handled, and
-  // so highlighting (which needs text) can toggle without resetting state.
   private readonly decoder = new TextDecoder();
-  // Rolling tail of clean output, for prompt detection on the current line.
   private tail = "";
   closed = false;
 
@@ -49,12 +48,14 @@ export class Session {
 
     this.term = new Terminal({
       fontFamily: '"SF Mono", Menlo, monospace',
-      fontSize: 13,
+      fontSize: currentFontSize(),
       cursorBlink: true,
       theme: termTheme(),
     });
     this.fit = new FitAddon();
+    this.search = new SearchAddon();
     this.term.loadAddon(this.fit);
+    this.term.loadAddon(this.search);
     this.term.open(this.el);
     try {
       this.term.loadAddon(new WebglAddon());
@@ -62,26 +63,38 @@ export class Session {
       // No WebGL — xterm falls back to the canvas renderer.
     }
 
-    // Keystrokes go through the manager (which may broadcast them); size
-    // changes are tagged with this tab's id and sent straight through.
     this.term.onData((data) => hooks.onInput(data));
     this.term.onResize(({ rows, cols }) =>
       void invoke("pty_resize", { id: this.id, rows, cols })
     );
 
-    // Capture paste before xterm sees it, so the guard can confirm a risky
-    // multi-line paste. If intercepted, the guard re-sends through onInput.
+    // Copy on select — the usual terminal reflex.
+    this.term.onSelectionChange(() => {
+      const sel = this.term.getSelection();
+      if (sel) void navigator.clipboard?.writeText(sel).catch(() => {});
+    });
+
+    // ⌘V paste: intercept before xterm so the guard can confirm.
     this.el.addEventListener(
       "paste",
       (e) => {
         const text = e.clipboardData?.getData("text") ?? "";
-        if (text && hooks.onPaste(text)) {
-          e.preventDefault();
-          e.stopPropagation();
-        }
+        e.preventDefault();
+        e.stopPropagation();
+        if (text) hooks.onPaste(text);
       },
       true
     );
+    // Right-click paste.
+    this.el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      void navigator.clipboard
+        ?.readText()
+        .then((t) => {
+          if (t) hooks.onPaste(t);
+        })
+        .catch(() => {});
+    });
   }
 
   write(bytes: Uint8Array) {
@@ -90,9 +103,30 @@ export class Session {
     this.sniff(text);
   }
 
-  // Re-read the theme from CSS variables (after a light/dark toggle).
   applyTheme() {
     this.term.options.theme = termTheme();
+  }
+
+  setFontSize(px: number) {
+    this.term.options.fontSize = px;
+    this.fitResize();
+  }
+
+  findNext(query: string) {
+    this.search.findNext(query);
+  }
+  findPrevious(query: string) {
+    this.search.findPrevious(query);
+  }
+  clearSearch() {
+    this.search.clearDecorations();
+  }
+
+  // Mark a session as live again (used by reconnect).
+  reopen() {
+    this.closed = false;
+    this.device = "unknown";
+    this.tail = "";
   }
 
   private sniff(text: string) {
@@ -111,8 +145,6 @@ export class Session {
     this.term.write("\r\n\x1b[2m[session closed]\x1b[0m\r\n");
   }
 
-  // Fit only measures correctly while the container is displayed; the manager
-  // calls this after making the tab active.
   fitResize() {
     try {
       this.fit.fit();
@@ -129,4 +161,28 @@ export class Session {
     this.term.dispose();
     this.el.remove();
   }
+}
+
+// --- shared font size (⌘+/−), persisted ---
+
+let fontSize = 13;
+try {
+  const v = parseInt(localStorage.getItem("ferrule-font") || "", 10);
+  if (Number.isInteger(v) && v >= 8 && v <= 28) fontSize = v;
+} catch {
+  /* ignore */
+}
+
+export function currentFontSize(): number {
+  return fontSize;
+}
+
+export function setGlobalFontSize(px: number): number {
+  fontSize = Math.max(8, Math.min(28, px));
+  try {
+    localStorage.setItem("ferrule-font", String(fontSize));
+  } catch {
+    /* ignore */
+  }
+  return fontSize;
 }

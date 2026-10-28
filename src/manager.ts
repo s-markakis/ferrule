@@ -114,17 +114,21 @@ export class SessionManager {
   // command) always pass through. A multi-line paste with the guard on is held
   // for confirmation — the riskiest case being a config block fanned out to a
   // broadcast group of live routers.
-  private handlePaste(id: string, text: string): boolean {
-    if (!this.guard || !text.includes("\n")) return false;
+  private paste(id: string, text: string) {
+    // A terminal sends CR for Enter; we bypass xterm's own paste normalization,
+    // so convert or the device sees no line breaks and nothing executes.
+    const payload = text.replace(/\r?\n/g, "\r");
+    // Single-line (or guard off) goes straight through; a multi-line paste is
+    // held for confirmation — worst case a config block fanned to live routers.
+    if (!this.guard || !text.includes("\n")) {
+      this.handleInput(id, payload);
+      return;
+    }
     const lineCount = text.replace(/\n$/, "").split("\n").length;
     const broadcasting = this.broadcasting && this.group.has(id);
     const targetCount = broadcasting
       ? [...this.group].filter((t) => this.sessions.has(t)).length
       : 1;
-    // A terminal sends CR for Enter; xterm's own paste normalizes newlines, but
-    // we're bypassing it, so convert here or the device sees no line breaks and
-    // nothing executes.
-    const payload = text.replace(/\r?\n/g, "\r");
     this.requestPaste({
       text,
       lineCount,
@@ -132,7 +136,6 @@ export class SessionManager {
       device: this.sessions.get(id)?.device ?? "unknown",
       commit: () => this.handleInput(id, payload),
     });
-    return true;
   }
 
   private onDeviceDetected(id: string) {
@@ -140,25 +143,19 @@ export class SessionManager {
     if (id === this.activeId) this.onActiveChange(this.sessions.get(id) ?? null);
   }
 
-  async open(spec: Spec) {
-    const id = newId();
-    const s = new Session(id, spec, {
-      onInput: (data) => this.handleInput(id, data),
-      onPaste: (text) => this.handlePaste(id, text),
-      onDevice: () => this.onDeviceDetected(id),
-    });
-    this.sessions.set(id, s);
-    this.termsEl.appendChild(s.el);
-    this.activate(id); // display it so fit() measures the real size
-
+  // Spawn (or re-spawn) the backend for a session under its own id. Re-running
+  // with the same id overwrites the dead Transport in the map, so reconnect
+  // reuses the terminal and its id without re-binding anything.
+  private async spawnBackend(s: Session) {
     s.fitResize();
     const { rows, cols } = s.term;
+    const spec = s.spec;
     try {
       if (spec.kind === "local") {
-        await invoke("pty_spawn", { id, rows, cols });
+        await invoke("pty_spawn", { id: s.id, rows, cols });
       } else if (spec.kind === "ssh") {
         await invoke("ssh_connect", {
-          id,
+          id: s.id,
           host: spec.host,
           user: spec.user,
           port: spec.port,
@@ -168,13 +165,51 @@ export class SessionManager {
           cols,
         });
       } else {
-        await invoke("serial_connect", { id, path: spec.path, baud: spec.baud });
+        await invoke("serial_connect", { id: s.id, path: spec.path, baud: spec.baud });
       }
     } catch (e) {
       s.term.write(`\r\n\x1b[31m${e}\x1b[0m\r\n`);
       s.markClosed();
     }
+  }
+
+  async open(spec: Spec) {
+    const id = newId();
+    const s = new Session(id, spec, {
+      onInput: (data) => this.handleInput(id, data),
+      onPaste: (text) => this.paste(id, text),
+      onDevice: () => this.onDeviceDetected(id),
+    });
+    this.sessions.set(id, s);
+    this.termsEl.appendChild(s.el);
+    this.activate(id); // display it so fit() measures the real size
+    await this.spawnBackend(s);
     s.focus();
+  }
+
+  async reconnect(id: string) {
+    const s = this.sessions.get(id);
+    if (!s) return;
+    s.reopen();
+    s.term.write("\r\n\x1b[2m[reconnecting…]\x1b[0m\r\n");
+    this.activate(id);
+    await this.spawnBackend(s);
+    this.renderTabs();
+    s.focus();
+  }
+
+  setFontSize(px: number) {
+    for (const s of this.sessions.values()) s.setFontSize(px);
+  }
+
+  searchNext(q: string) {
+    this.active?.findNext(q);
+  }
+  searchPrev(q: string) {
+    this.active?.findPrevious(q);
+  }
+  clearSearch() {
+    this.active?.clearSearch();
   }
 
   activate(id: string) {
@@ -274,6 +309,20 @@ export class SessionManager {
       label.textContent = s.title;
       label.addEventListener("click", () => this.activate(id));
 
+      tab.appendChild(label);
+
+      if (s.closed) {
+        const rc = document.createElement("button");
+        rc.className = "tab-reconnect";
+        rc.textContent = "⟳";
+        rc.title = "reconnect";
+        rc.addEventListener("click", (e) => {
+          e.stopPropagation();
+          void this.reconnect(id);
+        });
+        tab.appendChild(rc);
+      }
+
       const x = document.createElement("button");
       x.className = "tab-close";
       x.textContent = "×";
@@ -282,8 +331,6 @@ export class SessionManager {
         e.stopPropagation();
         void this.close(id);
       });
-
-      tab.appendChild(label);
       tab.appendChild(x);
       this.tabsEl.appendChild(tab);
     }

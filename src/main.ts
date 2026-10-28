@@ -10,6 +10,8 @@ import { toggleHighlight } from "./highlight";
 import { deviceLabel, isNetworkDevice } from "./detect";
 import { initSftp, openSftp } from "./sftp";
 import { initialDark, setTheme } from "./theme";
+import { currentFontSize, setGlobalFontSize } from "./session";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 // Set the theme class before any terminal is created, so the first xterm reads
 // the right palette from CSS.
@@ -90,6 +92,7 @@ const mgr = new SessionManager(
     // Keep the log toggle + banner in sync with the newly-active tab.
     document.getElementById("log")?.classList.toggle("active", !!s && mgr.isLogging(s.id));
     updateBanner(s);
+    void getCurrentWindow().setTitle(s ? `ferrule — ${s.title}` : "ferrule");
   },
   requestPaste
 );
@@ -382,6 +385,53 @@ sftpBtn.addEventListener("click", () => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !pasteModal.classList.contains("hidden")) closePaste();
+});
+
+// --- scrollback search (⌘F) + font zoom (⌘ +/-/0) ---
+
+const searchBar = document.getElementById("searchBar")!;
+const searchInput = document.getElementById("searchInput") as HTMLInputElement;
+
+function openSearch() {
+  searchBar.classList.remove("hidden");
+  searchInput.select();
+  searchInput.focus();
+}
+function closeSearch() {
+  searchBar.classList.add("hidden");
+  mgr.clearSearch();
+  mgr.active?.focus();
+}
+searchInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    if (e.shiftKey) mgr.searchPrev(searchInput.value);
+    else mgr.searchNext(searchInput.value);
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    closeSearch();
+  }
+});
+document.getElementById("searchNext")!.addEventListener("click", () => mgr.searchNext(searchInput.value));
+document.getElementById("searchPrev")!.addEventListener("click", () => mgr.searchPrev(searchInput.value));
+document.getElementById("searchClose")!.addEventListener("click", closeSearch);
+
+document.addEventListener("keydown", (e) => {
+  const mod = e.metaKey || e.ctrlKey;
+  if (!mod) return;
+  if (e.key === "f") {
+    e.preventDefault();
+    openSearch();
+  } else if (e.key === "=" || e.key === "+") {
+    e.preventDefault();
+    mgr.setFontSize(setGlobalFontSize(currentFontSize() + 1));
+  } else if (e.key === "-") {
+    e.preventDefault();
+    mgr.setFontSize(setGlobalFontSize(currentFontSize() - 1));
+  } else if (e.key === "0") {
+    e.preventDefault();
+    mgr.setFontSize(setGlobalFontSize(13));
+  }
 });
 targetEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") connectSsh();

@@ -58,6 +58,7 @@
           <button id="rec" title="record session as asciinema .cast (replayable evidence)">⏺ rec</button>
           <button id="hl" title="highlight keywords (errors, warnings, up/ok)">hl</button>
           <button id="sftp" title="SFTP file browser for the active SSH tab (key/agent auth)">sftp</button>
+          <button id="snip" title="command snippets for the active tab's device">snip</button>
           <div id="tabs"></div>
         </div>
         <div id="banner" class="banner"></div>
@@ -86,6 +87,29 @@
           <button id="sftpUpload">upload →</button>
         </div>
         <div id="sftpStatus" class="sftp-status"></div>
+      </div>
+    </div>
+
+    <div id="snipModal" class="modal hidden">
+      <div class="modal-box snip-box">
+        <div class="snip-head">
+          <span class="modal-title">Snippets</span>
+          <label class="chk"><input type="checkbox" id="snipFilter" checked /> match device</label>
+          <button id="snipClose" title="close">✕</button>
+        </div>
+        <div id="snipList" class="snip-list"></div>
+        <div class="snip-add">
+          <input id="snipName" type="text" placeholder="name" spellcheck="false" />
+          <select id="snipDevice">
+            <option value="">any</option>
+            <option value="cisco">Cisco</option>
+            <option value="mikrotik">MikroTik</option>
+            <option value="linux">shell</option>
+          </select>
+          <button id="snipSave">add</button>
+        </div>
+        <textarea id="snipBody" class="snip-body" placeholder="commands (one per line)" spellcheck="false"></textarea>
+        <div id="snipStatus" class="sftp-status"></div>
       </div>
     </div>
 

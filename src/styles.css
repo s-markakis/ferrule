@@ -762,3 +762,123 @@ body {
   font-size: 9px;
   line-height: 1;
 }
+
+/* ---- snippets panel ---- */
+.snip-box {
+  width: min(560px, 92vw);
+  height: 66vh;
+}
+.snip-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.snip-head .modal-title {
+  flex: 1;
+}
+.snip-head .chk {
+  color: var(--muted);
+}
+.snip-head button {
+  background: var(--line);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  padding: 4px 9px;
+  font: inherit;
+  cursor: pointer;
+}
+.snip-list {
+  flex: 1;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.snip-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+}
+.snip-row:hover {
+  background: var(--hover);
+}
+.snip-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.snip-tag {
+  margin-left: 8px;
+  font-size: 9px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--line);
+  color: var(--muted);
+}
+.snip-send {
+  background: none;
+  border: 1px solid var(--line2);
+  border-radius: 4px;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  padding: 1px 8px;
+}
+.snip-send:hover {
+  border-color: var(--accent);
+}
+.snip-del {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  padding: 0 2px;
+}
+.snip-del:hover {
+  color: var(--danger);
+}
+.snip-add {
+  display: flex;
+  gap: 8px;
+}
+.snip-add #snipName {
+  flex: 1;
+  min-width: 0;
+}
+.snip-add input,
+.snip-add select,
+.snip-body {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font: inherit;
+}
+.snip-add input:focus,
+.snip-body:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.snip-add button {
+  background: var(--line);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  padding: 5px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+.snip-add button:hover {
+  border-color: var(--accent);
+}
+.snip-body {
+  min-height: 72px;
+  resize: vertical;
+  white-space: pre;
+}

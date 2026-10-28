@@ -9,6 +9,7 @@ import { savedToSpec, specToSaved, sshKey } from "./types";
 import { toggleHighlight } from "./highlight";
 import { deviceLabel, isNetworkDevice } from "./detect";
 import { initSftp, openSftp } from "./sftp";
+import { initSnippets, openSnippets } from "./snippets";
 import { initialDark, setTheme } from "./theme";
 import { currentFontSize, setGlobalFontSize } from "./session";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -390,6 +391,8 @@ sftpBtn.addEventListener("click", () => {
   }
   openSftp({ host: s.spec.host, user: s.spec.user, port: s.spec.port, legacy: s.spec.legacy });
 });
+const snipBtn = document.getElementById("snip") as HTMLButtonElement;
+snipBtn.addEventListener("click", openSnippets);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !pasteModal.classList.contains("hidden")) closePaste();
 });
@@ -453,8 +456,12 @@ credPassEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") void setCred();
 });
 
-// Boot: wire SFTP, list ports, load the tree, check the vault, open a shell.
+// Boot: wire SFTP + snippets, list ports, load the tree, check the vault.
 initSftp();
+initSnippets(
+  (text) => mgr.sendToActive(text),
+  () => mgr.active?.device ?? "unknown"
+);
 void rescanPorts();
 void loadTree();
 void refreshVault();

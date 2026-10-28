@@ -200,6 +200,11 @@ async function persist() {
   }
 }
 
+async function openSaved(s: SavedSession) {
+  await mgr.open(savedToSpec(s));
+  if (s.autolog) await mgr.ensureLogging();
+}
+
 function renderTree() {
   treeEl.innerHTML = "";
   if (saved.length === 0) {
@@ -233,7 +238,19 @@ function renderTree() {
       label.className = "leaf-label";
       label.textContent = s.name;
       label.title = s.kind;
-      label.addEventListener("click", () => void mgr.open(savedToSpec(s)));
+      label.addEventListener("click", () => void openSaved(s));
+
+      // Auto-log toggle: start logging automatically when this row is opened.
+      const lg = document.createElement("button");
+      lg.className = "leaf-log" + (s.autolog ? " on" : "");
+      lg.textContent = "●";
+      lg.title = s.autolog ? "auto-log: on" : "auto-log: off";
+      lg.addEventListener("click", (e) => {
+        e.stopPropagation();
+        s.autolog = !s.autolog;
+        renderTree();
+        void persist();
+      });
 
       const del = document.createElement("button");
       del.className = "leaf-del";
@@ -247,6 +264,7 @@ function renderTree() {
       });
 
       row.appendChild(label);
+      row.appendChild(lg);
       row.appendChild(del);
       treeEl.appendChild(row);
     }
@@ -347,10 +365,20 @@ document.getElementById("save")!.addEventListener("click", saveActive);
 vaultBtn.addEventListener("click", () => void vaultButton());
 credSetBtn.addEventListener("click", () => void setCred());
 const castBtn = document.getElementById("cast") as HTMLButtonElement;
+const castInputBar = document.getElementById("castInputBar")!;
+const castInput = document.getElementById("castInput") as HTMLInputElement;
 castBtn.addEventListener("click", () => {
   const on = mgr.toggleBroadcast();
   castBtn.classList.toggle("active", on);
+  castInputBar.classList.toggle("hidden", !on);
+  if (on) castInput.focus();
   status(on ? "broadcast ON — typing goes to selected tabs" : "broadcast off");
+});
+castInput.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  mgr.sendToGroup(castInput.value + "\r");
+  castInput.value = "";
 });
 const logBtn = document.getElementById("log") as HTMLButtonElement;
 logBtn.addEventListener("click", async () => {

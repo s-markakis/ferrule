@@ -32,6 +32,9 @@ pub struct SavedSession {
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baud: Option<u32>,
+
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub autolog: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]

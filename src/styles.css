@@ -882,3 +882,43 @@ body {
   resize: vertical;
   white-space: pre;
 }
+
+/* ---- auto-log dot on tree rows ---- */
+.leaf-log {
+  background: none;
+  border: none;
+  color: var(--line2);
+  cursor: pointer;
+  font-size: 9px;
+  padding: 0 3px;
+}
+.leaf:hover .leaf-log {
+  color: var(--muted);
+}
+.leaf-log.on {
+  color: var(--danger);
+}
+
+/* ---- dedicated broadcast input bar ---- */
+.castbar {
+  display: flex;
+  padding: 5px 8px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--danger);
+}
+.castbar.hidden {
+  display: none;
+}
+#castInput {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--danger);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font: inherit;
+}
+#castInput:focus {
+  outline: none;
+}

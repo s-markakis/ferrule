@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 
 interface Entry {
   name: string;
@@ -145,9 +146,33 @@ function close() {
   target = null;
 }
 
+async function uploadDropped(paths: string[]) {
+  if (!target) return;
+  for (const local of paths) {
+    const name = local.split("/").pop() || local;
+    status(`uploading ${name}…`);
+    try {
+      await invoke("sftp_put", { ...target, local, remote: join(path, name) });
+    } catch (e) {
+      status(`${name}: ${e}`);
+      return;
+    }
+  }
+  status(`uploaded ${paths.length} file(s) → ${path}`);
+  void refresh();
+}
+
 // Wire the static controls once at startup.
 export function initSftp() {
   $("sftpClose").addEventListener("click", close);
+
+  // Drag files onto the window while the SFTP panel is open to upload them.
+  void getCurrentWebview().onDragDropEvent((e) => {
+    const open = !$("sftpModal").classList.contains("hidden");
+    if (!open || !target) return;
+    if (e.payload.type === "drop") void uploadDropped(e.payload.paths);
+  });
+
   $("sftpUp").addEventListener("click", () => {
     path = parent(path);
     void refresh();

@@ -77,8 +77,24 @@ fine, just slower. Edit the `target-dir` path for your checkout.
    that holds a multi-line paste for confirmation (showing line count, target
    count when broadcasting, and device), on by default
 9. ✅ SFTP panel (list/navigate/download/upload via the system `sftp`, key/agent
-   auth) · ◻ MCP bridge to `netssh`/`golem` — designed below, implementation
+   auth; drag-&-drop upload) · ◻ MCP bridge to `netssh`/`golem` — designed below,
    deferred until wired against netssh's live MCP interface
+
+### Beyond the roadmap
+
+- **Reconnect** a dead tab (⟳) — re-spawns the same spec under its id, reusing
+  the terminal.
+- **Scrollback search** (⌘F), **font zoom** (⌘ +/−/0, persisted), **copy-on-select**
+  and **right-click paste**, **window title** = active tab.
+- **Vault secrets** held as `Zeroizing` — wiped from memory on lock/drop.
+- **asciinema recording** (`⏺ rec`) → replayable `.cast` in a 0700 `casts/` dir —
+  engagement evidence (`asciinema play` / `agg` to gif).
+- **Command snippets** (`snip`) scoped to the active device, sent via the
+  guarded paste path; persisted as TOML.
+- **Auto-log** flag per saved session (the ● on a tree row).
+- **Dedicated broadcast input bar** — type once, ↵ sends to the whole group,
+  without typing into a live terminal.
+- **Light/dark theme** matching the NOCTIS site, with a light-tuned ANSI palette.
 
 ### Legacy SSH (the step-2 risk, now resolved)
 

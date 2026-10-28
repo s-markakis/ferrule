@@ -16,6 +16,7 @@ export interface SavedSession {
   legacy?: boolean;
   path?: string;
   baud?: number;
+  autolog?: boolean; // start logging automatically when opened from the tree
 }
 
 // Canonical vault key for an SSH target — the same string whether we're storing

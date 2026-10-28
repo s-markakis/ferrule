@@ -210,6 +210,21 @@ export class SessionManager {
     if (s) this.paste(s.id, text);
   }
 
+  // Send raw text to every broadcast-group member (used by the dedicated
+  // broadcast input bar). Falls back to the active tab if the group is empty.
+  sendToGroup(text: string) {
+    const targets = this.group.size ? [...this.group] : this.activeId ? [this.activeId] : [];
+    for (const tid of targets) {
+      if (this.sessions.has(tid)) void invoke("pty_write", { id: tid, data: text });
+    }
+  }
+
+  // Start logging the active session if it isn't already (for auto-log on open).
+  async ensureLogging() {
+    const s = this.active;
+    if (s && !this.logging.has(s.id)) await this.toggleLog();
+  }
+
   searchNext(q: string) {
     this.active?.findNext(q);
   }

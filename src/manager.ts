@@ -121,12 +121,16 @@ export class SessionManager {
     const targetCount = broadcasting
       ? [...this.group].filter((t) => this.sessions.has(t)).length
       : 1;
+    // A terminal sends CR for Enter; xterm's own paste normalizes newlines, but
+    // we're bypassing it, so convert here or the device sees no line breaks and
+    // nothing executes.
+    const payload = text.replace(/\r?\n/g, "\r");
     this.requestPaste({
       text,
       lineCount,
       targetCount,
       device: this.sessions.get(id)?.device ?? "unknown",
-      commit: () => this.handleInput(id, text),
+      commit: () => this.handleInput(id, payload),
     });
     return true;
   }

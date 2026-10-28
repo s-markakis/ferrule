@@ -81,7 +81,9 @@ impl PtySession {
                         emit_data(&app, &id, chunk.to_vec());
                         write_log(&log_reader, chunk);
 
-                        if armed && (contains(chunk, b"assword") || contains(chunk, b"assphrase")) {
+                        // Match the prompt's trailing colon to avoid firing on a
+                        // pre-auth banner that merely contains the word.
+                        if armed && (contains(chunk, b"assword:") || contains(chunk, b"assphrase")) {
                             if let Some(pw) = secret.as_deref() {
                                 if let Ok(mut w) = inject_writer.lock() {
                                     let _ = w.write_all(pw.as_bytes());

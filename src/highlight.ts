@@ -17,7 +17,10 @@ interface Rule {
 // Ordered; earlier rules win a given word because later ones can't match inside
 // the injected escape. Tuned for Cisco/RouterOS/syslog style output.
 const RULES: Rule[] = [
-  { re: /\b(?:error|err|fail(?:ed|ure)?|denied|deny|down|unreachable|invalid|critical|%[A-Z][A-Z0-9_]*-[0-7]-[A-Z0-9_]+)\b/gi, sgr: "1;31" }, // bold red
+  // Cisco %FACILITY-SEVERITY-MNEMONIC — no \b: it starts with '%', which isn't a
+  // word char, so a leading \b would fail right after a space.
+  { re: /%[A-Z][A-Z0-9_]*-[0-7]-[A-Z0-9_]+/g, sgr: "1;31" }, // bold red
+  { re: /\b(?:error|err|fail(?:ed|ure)?|denied|deny|down|unreachable|invalid|critical)\b/gi, sgr: "1;31" }, // bold red
   { re: /\b(?:warn(?:ing)?|notice|retry|retrying|timeout|timed[- ]?out|degraded)\b/gi, sgr: "33" }, // yellow
   { re: /\b(?:up|ok|success(?:ful)?|established|connected|permit(?:ted)?|allow(?:ed)?|active|enabled)\b/gi, sgr: "32" }, // green
 ];

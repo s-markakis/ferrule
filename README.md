@@ -9,12 +9,13 @@ counterpart to the AI-drivable path.
 
 ## Status
 
-**Steps 1–2: local shell + SSH.** A Tauri 2 window hosting xterm.js over a
-single PTY session. Step 1 drove a local shell; step 2 adds SSH by running the
-**system `ssh` binary** under the same PTY — so ferrule inherits everything the
-user's OpenSSH does (legacy kex/ciphers, `known_hosts`, keys, ssh-agent,
-`ProxyJump`, `ssh_config`) for almost no code. A connect bar (`user@host[:port]`,
-`legacy` toggle, SSH / local buttons) drives it.
+**Steps 1–3: local shell + SSH + serial.** A Tauri 2 window hosting xterm.js
+over a single session behind a `Transport` trait. Local shell and SSH both run
+as a command under a PTY (SSH = the **system `ssh` binary**, so ferrule inherits
+everything OpenSSH does — legacy kex/ciphers, `known_hosts`, keys, ssh-agent,
+`ProxyJump`, `ssh_config` — for almost no code). Serial is a direct port stream
+with the same output contract. A connect bar drives all three
+(`user@host[:port]` + `legacy` toggle; serial port dropdown + baud).
 
 ## Stack
 
@@ -54,7 +55,9 @@ fine, just slower. Edit the `target-dir` path for your checkout.
 1. ✅ Local PTY loop
 2. ✅ SSH transport — system `ssh` under a PTY; auth/host-key prompts handled
    interactively by ssh itself; `legacy` toggle for old gear
-3. Serial transport (`serialport`) — enumerate `cu.*`, baud/parity/flow
+3. ✅ Serial transport — `serialport` crate; enumerate ports (`cu.*` on macOS,
+   `tty.*` filtered out), baud picker, 8N1/no-flow default with parity/data/stop/
+   flow overrides plumbed in the backend
 4. Tabs + persisted session tree (TOML, folders)
 5. Credential vault — **qsafe-backed**, unlocked once per app session
 6. Broadcast input — type once, send to many selected sessions

@@ -2,16 +2,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod pty;
+mod serial;
+mod transport;
 
 use portable_pty::CommandBuilder;
 use pty::PtySession;
+use serial::SerialSession;
 use std::sync::Mutex;
 use tauri::State;
+use transport::Transport;
 
-/// Step 1/2 hold a single session for the one window. The tabbed session
+/// Steps 1–3 hold a single session for the one window. The tabbed session
 /// manager (roadmap step 4) will replace this with a keyed map.
 struct AppState {
-    session: Mutex<Option<PtySession>>,
+    session: Mutex<Option<Box<dyn Transport>>>,
 }
 
 /// Legacy SSH algorithm opt-ins for old network gear (old Cisco IOS, old
@@ -48,10 +52,15 @@ fn ssh_path() -> String {
     "ssh".into()
 }
 
+fn set_session(state: &State<AppState>, s: Box<dyn Transport>) {
+    // Assigning drops any previous session, whose Drop tears down its reader.
+    *state.session.lock().unwrap() = Some(s);
+}
+
 #[tauri::command]
 fn pty_spawn(rows: u16, cols: u16, app: tauri::AppHandle, state: State<AppState>) -> Result<(), String> {
     let s = PtySession::spawn(local_shell_cmd(), rows, cols, app).map_err(|e| e.to_string())?;
-    *state.session.lock().unwrap() = Some(s);
+    set_session(&state, Box::new(s));
     Ok(())
 }
 
@@ -93,7 +102,47 @@ fn ssh_connect(
     cmd.arg(target);
 
     let s = PtySession::spawn(cmd, rows, cols, app).map_err(|e| e.to_string())?;
-    *state.session.lock().unwrap() = Some(s);
+    set_session(&state, Box::new(s));
+    Ok(())
+}
+
+#[tauri::command]
+fn list_serial_ports() -> Result<Vec<String>, String> {
+    let ports = serialport::available_ports().map_err(|e| e.to_string())?;
+    let mut names: Vec<String> = ports
+        .into_iter()
+        .map(|p| p.port_name)
+        // On macOS prefer the callout device: /dev/tty.* blocks on carrier
+        // detect. (Linux ttyUSB0/ttyACM0 have no dot, so they're kept.)
+        .filter(|n| !n.contains("/tty."))
+        .collect();
+    names.sort();
+    Ok(names)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn serial_connect(
+    path: String,
+    baud: u32,
+    data_bits: Option<u8>,
+    parity: Option<String>,
+    stop_bits: Option<u8>,
+    flow_control: Option<String>,
+    app: tauri::AppHandle,
+    state: State<AppState>,
+) -> Result<(), String> {
+    let s = SerialSession::open(
+        &path,
+        baud,
+        data_bits,
+        parity.as_deref(),
+        stop_bits,
+        flow_control.as_deref(),
+        app,
+    )
+    .map_err(|e| e.to_string())?;
+    set_session(&state, Box::new(s));
     Ok(())
 }
 
@@ -121,6 +170,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             pty_spawn,
             ssh_connect,
+            list_serial_ports,
+            serial_connect,
             pty_write,
             pty_resize
         ])

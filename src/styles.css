@@ -60,6 +60,32 @@ body {
   border-color: #5eead4;
 }
 
+#serialPort,
+#baud {
+  background: #0b0e14;
+  color: #c5c8c6;
+  border: 1px solid #1c2230;
+  border-radius: 5px;
+  padding: 5px 6px;
+  font: inherit;
+}
+
+#serialPort {
+  max-width: 190px;
+}
+
+#baud {
+  width: 60px;
+  text-align: right;
+}
+
+.sep {
+  width: 1px;
+  align-self: stretch;
+  background: #1c2230;
+  margin: 0 2px;
+}
+
 .chk {
   display: flex;
   align-items: center;

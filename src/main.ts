@@ -26,6 +26,8 @@ fit.fit();
 const statusEl = document.getElementById("status") as HTMLSpanElement;
 const targetEl = document.getElementById("target") as HTMLInputElement;
 const legacyEl = document.getElementById("legacy") as HTMLInputElement;
+const portEl = document.getElementById("serialPort") as HTMLSelectElement;
+const baudEl = document.getElementById("baud") as HTMLInputElement;
 
 function status(msg: string) {
   statusEl.textContent = msg;
@@ -102,11 +104,64 @@ async function openLocal() {
   term.focus();
 }
 
+async function rescanPorts() {
+  try {
+    const ports = await invoke<string[]>("list_serial_ports");
+    portEl.innerHTML = "";
+    if (ports.length === 0) {
+      const opt = document.createElement("option");
+      opt.textContent = "(no serial ports)";
+      opt.disabled = true;
+      portEl.appendChild(opt);
+      return;
+    }
+    for (const p of ports) {
+      const opt = document.createElement("option");
+      // Show the short device name; keep the full path as the value.
+      opt.value = p;
+      opt.textContent = p.replace(/^\/dev\//, "");
+      portEl.appendChild(opt);
+    }
+  } catch (e) {
+    status(`serial scan failed: ${e}`);
+  }
+}
+
+async function connectSerial() {
+  const path = portEl.value;
+  if (!path) {
+    status("no serial port selected");
+    return;
+  }
+  const baud = parseInt(baudEl.value, 10);
+  if (!Number.isInteger(baud) || baud <= 0) {
+    status("invalid baud");
+    return;
+  }
+  term.reset();
+  fit.fit();
+  status(`⇢ ${path.replace(/^\/dev\//, "")} @ ${baud} 8N1`);
+  try {
+    // 8N1, no flow control — the near-universal console default. The backend
+    // accepts parity/data/stop/flow overrides for when a device needs them.
+    await invoke("serial_connect", { path, baud });
+    term.focus();
+  } catch (e) {
+    status(`error: ${e}`);
+  }
+}
+
 document.getElementById("connect")!.addEventListener("click", () => void connectSsh());
 document.getElementById("local")!.addEventListener("click", () => void openLocal());
+document.getElementById("serial")!.addEventListener("click", () => void connectSerial());
+document.getElementById("rescan")!.addEventListener("click", () => void rescanPorts());
 targetEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") void connectSsh();
 });
+baudEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") void connectSerial();
+});
 
-// Boot into a local shell.
+// Populate serial ports, then boot into a local shell.
+void rescanPorts();
 void openLocal();

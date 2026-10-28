@@ -21,6 +21,11 @@
       </label>
       <button id="connect">SSH</button>
       <button id="local">local</button>
+      <span class="sep"></span>
+      <select id="serialPort" title="serial port (cu.* on macOS)"></select>
+      <input id="baud" type="text" inputmode="numeric" value="9600" title="baud rate" />
+      <button id="serial">serial</button>
+      <button id="rescan" title="rescan serial ports">⟳</button>
       <span id="status"></span>
     </div>
     <div id="terminal"></div>

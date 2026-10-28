@@ -6,6 +6,7 @@
 //! the webview as `pty://data` events; input and resize come back in through
 //! Tauri commands.
 
+use crate::transport::Transport;
 use anyhow::Result;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
@@ -63,14 +64,17 @@ impl PtySession {
         })
     }
 
-    pub fn write(&self, bytes: &[u8]) -> Result<()> {
+}
+
+impl Transport for PtySession {
+    fn write(&self, bytes: &[u8]) -> Result<()> {
         let mut w = self.writer.lock().unwrap();
         w.write_all(bytes)?;
         w.flush()?;
         Ok(())
     }
 
-    pub fn resize(&self, rows: u16, cols: u16) -> Result<()> {
+    fn resize(&self, rows: u16, cols: u16) -> Result<()> {
         self.master.resize(PtySize {
             rows,
             cols,

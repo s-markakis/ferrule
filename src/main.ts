@@ -23,27 +23,90 @@ try {
 }
 fit.fit();
 
-// PTY output → terminal. Payload is a raw byte array decoded by xterm.
-listen<number[]>("pty://data", (e) => {
-  term.write(new Uint8Array(e.payload));
-});
-listen("pty://exit", () => {
-  term.write("\r\n\x1b[2m[process exited]\x1b[0m\r\n");
-});
+const statusEl = document.getElementById("status") as HTMLSpanElement;
+const targetEl = document.getElementById("target") as HTMLInputElement;
+const legacyEl = document.getElementById("legacy") as HTMLInputElement;
 
-// Terminal input → PTY.
-term.onData((data) => {
-  void invoke("pty_write", { data });
-});
+function status(msg: string) {
+  statusEl.textContent = msg;
+}
 
-// Keep the PTY's window size in sync with the viewport.
+// Transport output → terminal. Payload is a raw byte array decoded by xterm.
+listen<number[]>("pty://data", (e) => term.write(new Uint8Array(e.payload)));
+listen("pty://exit", () => term.write("\r\n\x1b[2m[session closed]\x1b[0m\r\n"));
+
+// Terminal input → transport.
+term.onData((data) => void invoke("pty_write", { data }));
+
+// Keep the transport's window size in sync with the viewport.
 function sync() {
   fit.fit();
   void invoke("pty_resize", { rows: term.rows, cols: term.cols });
 }
 window.addEventListener("resize", sync);
 
-// Boot the shell, then take focus.
-void invoke("pty_spawn", { rows: term.rows, cols: term.cols }).then(() =>
-  term.focus()
-);
+// Parse "user@host:port"; user and port are optional.
+function parseTarget(raw: string): { host: string; user?: string; port?: number } {
+  let s = raw.trim();
+  let user: string | undefined;
+  const at = s.lastIndexOf("@");
+  if (at >= 0) {
+    user = s.slice(0, at);
+    s = s.slice(at + 1);
+  }
+  let port: number | undefined;
+  const colon = s.lastIndexOf(":");
+  if (colon >= 0) {
+    const p = Number(s.slice(colon + 1));
+    if (Number.isInteger(p) && p > 0 && p < 65536) {
+      port = p;
+      s = s.slice(0, colon);
+    }
+  }
+  return { host: s, user, port };
+}
+
+async function connectSsh() {
+  const { host, user, port } = parseTarget(targetEl.value);
+  if (!host) {
+    status("enter user@host");
+    return;
+  }
+  term.reset();
+  fit.fit();
+  status(
+    `→ ${user ? user + "@" : ""}${host}${port ? ":" + port : ""}${
+      legacyEl.checked ? " (legacy)" : ""
+    }`
+  );
+  try {
+    await invoke("ssh_connect", {
+      host,
+      user,
+      port,
+      legacy: legacyEl.checked,
+      rows: term.rows,
+      cols: term.cols,
+    });
+    term.focus();
+  } catch (e) {
+    status(`error: ${e}`);
+  }
+}
+
+async function openLocal() {
+  term.reset();
+  fit.fit();
+  status("local shell");
+  await invoke("pty_spawn", { rows: term.rows, cols: term.cols });
+  term.focus();
+}
+
+document.getElementById("connect")!.addEventListener("click", () => void connectSsh());
+document.getElementById("local")!.addEventListener("click", () => void openLocal());
+targetEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") void connectSsh();
+});
+
+// Boot into a local shell.
+void openLocal();

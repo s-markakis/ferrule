@@ -7,6 +7,22 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
+    <div id="bar">
+      <input
+        id="target"
+        type="text"
+        placeholder="user@host[:port]  — ↵ to connect"
+        autocomplete="off"
+        autocapitalize="off"
+        spellcheck="false"
+      />
+      <label class="chk" title="append legacy kex/cipher/host-key algorithms for old gear">
+        <input type="checkbox" id="legacy" /> legacy
+      </label>
+      <button id="connect">SSH</button>
+      <button id="local">local</button>
+      <span id="status"></span>
+    </div>
     <div id="terminal"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>

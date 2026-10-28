@@ -9,15 +9,18 @@ counterpart to the AI-drivable path.
 
 ## Status
 
-**Step 1 of the roadmap: local PTY loop.** A Tauri 2 window hosting xterm.js,
-driving a single local shell through a pseudo-terminal. This is the hard plumbing
-(PTY ↔ webview ↔ resize) that every later transport reuses.
+**Steps 1–2: local shell + SSH.** A Tauri 2 window hosting xterm.js over a
+single PTY session. Step 1 drove a local shell; step 2 adds SSH by running the
+**system `ssh` binary** under the same PTY — so ferrule inherits everything the
+user's OpenSSH does (legacy kex/ciphers, `known_hosts`, keys, ssh-agent,
+`ProxyJump`, `ssh_config`) for almost no code. A connect bar (`user@host[:port]`,
+`legacy` toggle, SSH / local buttons) drives it.
 
 ## Stack
 
 - **Shell / window:** [Tauri 2](https://tauri.app) (Rust) — native window, no Electron.
 - **Rendering:** [xterm.js](https://xtermjs.org) + WebGL addon — the VT emulator VS Code ships.
-- **Backend transports:** `portable-pty` (local), later `russh` (SSH) and `serialport` (serial).
+- **Backend transports:** `portable-pty` runs the local shell *and* the system `ssh` binary; `serialport` (serial) is next. `russh` is deferred — it only earns its keep for the headless/programmatic path (`netssh`), not the human terminal.
 - **Frontend:** Vite + TypeScript, no framework (vanilla, like `noctis-wifi-planner`).
 
 The frontend never learns what is behind a session: every transport implements
@@ -48,8 +51,9 @@ fine, just slower. Edit the `target-dir` path for your checkout.
 
 ## Roadmap
 
-1. ✅ Local PTY loop (this)
-2. SSH transport (`russh`) — one session, key + password auth
+1. ✅ Local PTY loop
+2. ✅ SSH transport — system `ssh` under a PTY; auth/host-key prompts handled
+   interactively by ssh itself; `legacy` toggle for old gear
 3. Serial transport (`serialport`) — enumerate `cu.*`, baud/parity/flow
 4. Tabs + persisted session tree (TOML, folders)
 5. Credential vault — **qsafe-backed**, unlocked once per app session
@@ -58,13 +62,15 @@ fine, just slower. Edit the `target-dir` path for your checkout.
 8. Device awareness — prompt detection, paste-guard, safe-mode banner
 9. SFTP panel + optional MCP bridge to `netssh` / `golem`
 
-### Known risk (prove early, step 2)
+### Legacy SSH (the step-2 risk, now resolved)
 
 Old network gear negotiates legacy SSH (`diffie-hellman-group1-sha1`, `aes-cbc`,
-`ssh-rsa` host keys) that `russh` may not offer by default. The transport layer
-is designed pluggable: pure-Rust `russh`, or wrapping the system `ssh` binary
-with explicit `-oKexAlgorithms=+...`. Prototype against a real old box before
-committing.
+`ssh-rsa` host keys). Running the system `ssh` binary resolves this: the `legacy`
+toggle appends, with `+`, the SHA-1 kex / CBC ciphers / `ssh-rsa` host-key &
+pubkey algorithms to OpenSSH's modern defaults. Verified against OpenSSH 10.3p1
+(all compiled in). **`ssh-dss` is intentionally excluded** — OpenSSH 10.x removed
+it, and one unknown token makes the whole option fatal (`Bad key types`), which
+would break every legacy connect. A DSA-only host needs an older `ssh` binary.
 
 ### macOS serial gotcha
 

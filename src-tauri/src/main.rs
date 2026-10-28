@@ -3,20 +3,97 @@
 
 mod pty;
 
+use portable_pty::CommandBuilder;
 use pty::PtySession;
 use std::sync::Mutex;
 use tauri::State;
 
-/// Step 1 holds a single session for the one window. The tabbed session
+/// Step 1/2 hold a single session for the one window. The tabbed session
 /// manager (roadmap step 4) will replace this with a keyed map.
 struct AppState {
     session: Mutex<Option<PtySession>>,
 }
 
+/// Legacy SSH algorithm opt-ins for old network gear (old Cisco IOS, old
+/// RouterOS) that only offer SHA-1 kex, ssh-rsa host keys, and CBC ciphers.
+/// Appended with `+` so they extend — not replace — OpenSSH's modern defaults,
+/// and only when the session's `legacy` flag is set.
+///
+/// NB: `ssh-dss` is deliberately absent. OpenSSH 10.x dropped it entirely, and
+/// a single unknown token makes the whole option fatal (`Bad key types`), which
+/// would break *every* legacy connect. Any DSA-only host needs an old `ssh`.
+const LEGACY_SSH_OPTS: &[&str] = &[
+    "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1,diffie-hellman-group-exchange-sha1",
+    "HostKeyAlgorithms=+ssh-rsa",
+    "PubkeyAcceptedAlgorithms=+ssh-rsa",
+    "Ciphers=+aes256-cbc,aes128-cbc,3des-cbc",
+    "MACs=+hmac-sha1",
+];
+
+fn local_shell_cmd() -> CommandBuilder {
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let mut cmd = CommandBuilder::new(shell);
+    if let Ok(home) = std::env::var("HOME") {
+        cmd.cwd(home);
+    }
+    cmd
+}
+
+fn ssh_path() -> String {
+    for p in ["/usr/bin/ssh", "/opt/homebrew/bin/ssh", "/usr/local/bin/ssh"] {
+        if std::path::Path::new(p).exists() {
+            return p.into();
+        }
+    }
+    "ssh".into()
+}
+
 #[tauri::command]
 fn pty_spawn(rows: u16, cols: u16, app: tauri::AppHandle, state: State<AppState>) -> Result<(), String> {
-    let session = PtySession::spawn(rows, cols, app).map_err(|e| e.to_string())?;
-    *state.session.lock().unwrap() = Some(session);
+    let s = PtySession::spawn(local_shell_cmd(), rows, cols, app).map_err(|e| e.to_string())?;
+    *state.session.lock().unwrap() = Some(s);
+    Ok(())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn ssh_connect(
+    host: String,
+    port: Option<u16>,
+    user: Option<String>,
+    legacy: bool,
+    rows: u16,
+    cols: u16,
+    app: tauri::AppHandle,
+    state: State<AppState>,
+) -> Result<(), String> {
+    let host = host.trim().to_string();
+    if host.is_empty() {
+        return Err("host is required".into());
+    }
+
+    let mut cmd = CommandBuilder::new(ssh_path());
+    if let Some(p) = port {
+        if p != 22 {
+            cmd.arg("-p");
+            cmd.arg(p.to_string());
+        }
+    }
+    if legacy {
+        for opt in LEGACY_SSH_OPTS {
+            cmd.arg("-o");
+            cmd.arg(opt);
+        }
+    }
+    // ssh handles its own host-key prompt and auth interactively in the PTY.
+    let target = match user {
+        Some(u) if !u.trim().is_empty() => format!("{}@{}", u.trim(), host),
+        _ => host,
+    };
+    cmd.arg(target);
+
+    let s = PtySession::spawn(cmd, rows, cols, app).map_err(|e| e.to_string())?;
+    *state.session.lock().unwrap() = Some(s);
     Ok(())
 }
 
@@ -41,7 +118,12 @@ fn main() {
         .manage(AppState {
             session: Mutex::new(None),
         })
-        .invoke_handler(tauri::generate_handler![pty_spawn, pty_write, pty_resize])
+        .invoke_handler(tauri::generate_handler![
+            pty_spawn,
+            ssh_connect,
+            pty_write,
+            pty_resize
+        ])
         .run(tauri::generate_context!())
         .expect("error while running ferrule");
 }

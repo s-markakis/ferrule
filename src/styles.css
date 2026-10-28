@@ -1114,3 +1114,60 @@ body {
 #sbInfo {
   white-space: nowrap;
 }
+
+/* ---- command palette (⌘K) ---- */
+#palModal {
+  align-items: flex-start;
+}
+.pal-box {
+  width: min(560px, 92vw);
+  margin-top: 12vh;
+  background: var(--panel);
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+  overflow: hidden;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.35);
+}
+#palInput {
+  width: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  border: none;
+  border-bottom: 1px solid var(--line);
+  padding: 11px 14px;
+  font: inherit;
+  font-size: 14px;
+}
+#palInput:focus {
+  outline: none;
+}
+.pal-list {
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.pal-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 14px;
+  cursor: pointer;
+}
+.pal-row.sel {
+  background: var(--wash);
+}
+.pal-title {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pal-hint {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.pal-empty {
+  padding: 10px 14px;
+  color: var(--muted);
+  font-style: italic;
+}

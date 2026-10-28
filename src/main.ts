@@ -12,6 +12,8 @@ import { initSftp, openSftp } from "./sftp";
 import { initSnippets, openSnippets } from "./snippets";
 import { initBridge, openBridge } from "./bridge";
 import { initCopilot, openCopilot } from "./copilot";
+import type { PaletteCommand } from "./palette";
+import { initPalette, openPalette } from "./palette";
 import { initialDark, setTheme } from "./theme";
 import { currentFontSize, setGlobalFontSize } from "./session";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -457,6 +459,9 @@ document.addEventListener("keydown", (e) => {
   } else if (e.key === "0") {
     e.preventDefault();
     mgr.setFontSize(setGlobalFontSize(13));
+  } else if (e.key === "k") {
+    e.preventDefault();
+    openPalette();
   } else if (e.key === "t") {
     e.preventDefault();
     openLocal();
@@ -538,6 +543,41 @@ initSnippets(
   () => mgr.active?.device ?? "unknown"
 );
 initBridge();
+
+// Command palette — reuses existing button handlers via .click() to stay DRY;
+// tabs and saved sessions are added fresh each time it opens.
+function clickBtn(id: string) {
+  (document.getElementById(id) as HTMLButtonElement | null)?.click();
+}
+function buildCommands(): PaletteCommand[] {
+  const cmds: PaletteCommand[] = [
+    { title: "New local shell tab", hint: "⌘T", run: openLocal },
+    { title: "Connect SSH…", hint: "focus bar", run: () => targetEl.focus() },
+    { title: "Serial: rescan ports", run: () => void rescanPorts() },
+    { title: "Find in scrollback", hint: "⌘F", run: openSearch },
+    { title: "Toggle broadcast (cast)", run: () => clickBtn("cast") },
+    { title: "Toggle paste-guard", run: () => clickBtn("guard") },
+    { title: "Toggle logging (active tab)", run: () => clickBtn("log") },
+    { title: "Toggle recording (active tab)", run: () => clickBtn("rec") },
+    { title: "Toggle keyword highlight", run: () => clickBtn("hl") },
+    { title: "Toggle light / dark", run: () => clickBtn("theme") },
+    { title: "Open SFTP browser", run: () => clickBtn("sftp") },
+    { title: "Open snippets", run: () => clickBtn("snip") },
+    { title: "Open netssh console", run: () => clickBtn("netssh") },
+    { title: "Open copilot (ai)", run: () => clickBtn("ai") },
+    { title: "Save active session to tree (★)", run: () => clickBtn("save") },
+    { title: "Vault: unlock / lock", run: () => clickBtn("vaultBtn") },
+  ];
+  for (const t of mgr.list()) {
+    cmds.push({ title: `Tab: ${t.title}`, hint: t.active ? "active" : "", run: () => mgr.activate(t.id) });
+  }
+  for (const s of saved) {
+    cmds.push({ title: `Open saved: ${s.name}`, hint: s.folder || s.kind, run: () => void openSaved(s) });
+  }
+  return cmds;
+}
+initPalette(buildCommands);
+
 initCopilot({
   context: () => mgr.activeContext(),
   device: () => mgr.active?.device ?? "unknown",

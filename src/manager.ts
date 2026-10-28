@@ -30,6 +30,7 @@ export class SessionManager {
   private broadcasting = false;
   private group = new Set<string>(); // tabs selected for broadcast
   private logging = new Set<string>(); // tabs currently logging
+  private recording = new Set<string>(); // tabs recording an asciinema cast
   private guard = true; // paste-guard: confirm multi-line pastes
 
   constructor(
@@ -237,6 +238,7 @@ export class SessionManager {
     this.sessions.delete(id);
     this.group.delete(id);
     this.logging.delete(id); // the dropped Transport closes its own log file
+    this.recording.delete(id);
 
     if (this.activeId === id) {
       const next = [...this.sessions.keys()].pop() ?? null;
@@ -258,6 +260,39 @@ export class SessionManager {
 
   isLogging(id: string): boolean {
     return this.logging.has(id);
+  }
+
+  isRecording(id: string): boolean {
+    return this.recording.has(id);
+  }
+
+  // Start/stop an asciinema cast recording of the active session.
+  async toggleCast(): Promise<string> {
+    const s = this.active;
+    if (!s) return "no active session";
+    if (this.recording.has(s.id)) {
+      try {
+        await invoke("cast_stop", { id: s.id });
+      } catch {
+        /* already gone */
+      }
+      this.recording.delete(s.id);
+      this.renderTabs();
+      return "recording stopped";
+    }
+    try {
+      const path = await invoke<string>("cast_start", {
+        id: s.id,
+        name: s.title,
+        cols: s.term.cols,
+        rows: s.term.rows,
+      });
+      this.recording.add(s.id);
+      this.renderTabs();
+      return `recording → ${path}`;
+    } catch (e) {
+      return `cast error: ${e}`;
+    }
   }
 
   // Re-theme every open terminal after a light/dark toggle.
@@ -295,6 +330,13 @@ export class SessionManager {
         rec.textContent = "●";
         rec.title = "logging to file";
         tab.appendChild(rec);
+      }
+      if (this.recording.has(id)) {
+        const cst = document.createElement("span");
+        cst.className = "tab-castrec";
+        cst.textContent = "⏺";
+        cst.title = "recording asciinema cast";
+        tab.appendChild(cst);
       }
 
       if (s.device !== "unknown") {

@@ -91,6 +91,7 @@ const mgr = new SessionManager(
     status(s ? s.title : "no session");
     // Keep the log toggle + banner in sync with the newly-active tab.
     document.getElementById("log")?.classList.toggle("active", !!s && mgr.isLogging(s.id));
+    document.getElementById("rec")?.classList.toggle("active", !!s && mgr.isRecording(s.id));
     updateBanner(s);
     void getCurrentWindow().setTitle(s ? `ferrule — ${s.title}` : "ferrule");
   },
@@ -354,6 +355,12 @@ const logBtn = document.getElementById("log") as HTMLButtonElement;
 logBtn.addEventListener("click", async () => {
   const msg = await mgr.toggleLog();
   logBtn.classList.toggle("active", msg.startsWith("logging →"));
+  status(msg);
+});
+const recBtn = document.getElementById("rec") as HTMLButtonElement;
+recBtn.addEventListener("click", async () => {
+  const msg = await mgr.toggleCast();
+  recBtn.classList.toggle("active", msg.startsWith("recording →"));
   status(msg);
 });
 const hlBtn = document.getElementById("hl") as HTMLButtonElement;

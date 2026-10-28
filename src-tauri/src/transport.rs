@@ -10,6 +10,7 @@ use serde::Serialize;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 use tauri::{AppHandle, Emitter};
 
 pub trait Transport: Send {
@@ -19,6 +20,8 @@ pub trait Transport: Send {
     /// Start (Some path) or stop (None) teeing this session's raw output to a
     /// file. The log captures the wire bytes, ANSI and all.
     fn set_log(&self, path: Option<&str>) -> Result<()>;
+    /// Start (Some path) or stop (None) an asciinema cast recording.
+    fn set_cast(&self, path: Option<&str>, cols: u16, rows: u16) -> Result<()>;
 }
 
 /// A session's optional log file, shared between the session and its reader
@@ -45,6 +48,56 @@ pub fn open_log(sink: &LogSink, path: Option<&str>) -> Result<()> {
     *g = match path {
         Some(p) => Some(OpenOptions::new().create(true).append(true).open(p)?),
         None => None, // dropping the File closes it
+    };
+    Ok(())
+}
+
+/// asciinema cast v2 recording — a replayable transcript with timing, for
+/// engagement evidence. The header plus one `[t,"o",data]` event per chunk.
+pub struct CastWriter {
+    file: File,
+    start: Instant,
+}
+
+pub type CastSink = Arc<Mutex<Option<CastWriter>>>;
+
+pub fn new_cast_sink() -> CastSink {
+    Arc::new(Mutex::new(None))
+}
+
+pub fn write_cast(sink: &CastSink, chunk: &[u8]) {
+    if let Ok(mut g) = sink.lock() {
+        if let Some(w) = g.as_mut() {
+            let t = w.start.elapsed().as_secs_f64();
+            // Lossy is fine: a chunk may split a UTF-8 sequence, and the cast
+            // format carries text, not raw bytes.
+            let text = String::from_utf8_lossy(chunk);
+            if let Ok(line) = serde_json::to_string(&(t, "o", text.as_ref())) {
+                let _ = writeln!(w.file, "{line}");
+                let _ = w.file.flush();
+            }
+        }
+    }
+}
+
+pub fn open_cast(sink: &CastSink, path: Option<&str>, cols: u16, rows: u16) -> Result<()> {
+    let mut g = sink.lock().unwrap();
+    *g = match path {
+        Some(p) => {
+            let mut file = OpenOptions::new().create(true).write(true).truncate(true).open(p)?;
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let header = serde_json::json!({
+                "version": 2, "width": cols, "height": rows,
+                "timestamp": ts, "env": { "TERM": "xterm-256color" }
+            });
+            writeln!(file, "{header}")?;
+            file.flush()?;
+            Some(CastWriter { file, start: Instant::now() })
+        }
+        None => None,
     };
     Ok(())
 }

@@ -7,7 +7,8 @@
 //! Tauri commands.
 
 use crate::transport::{
-    emit_closed, emit_data, new_log_sink, open_log, write_log, LogSink, Transport,
+    emit_closed, emit_data, new_cast_sink, new_log_sink, open_cast, open_log, write_cast,
+    write_log, CastSink, LogSink, Transport,
 };
 use anyhow::Result;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
@@ -23,6 +24,7 @@ pub struct PtySession {
     writer: SharedWriter,
     child: Mutex<Box<dyn Child + Send + Sync>>,
     log: LogSink,
+    cast: CastSink,
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -64,6 +66,8 @@ impl PtySession {
         let inject_writer = writer.clone();
         let log = new_log_sink();
         let log_reader = log.clone();
+        let cast = new_cast_sink();
+        let cast_reader = cast.clone();
 
         thread::spawn(move || {
             let mut armed = secret.is_some();
@@ -80,6 +84,7 @@ impl PtySession {
                         // sequence, and xterm.js decodes the byte stream itself.
                         emit_data(&app, &id, chunk.to_vec());
                         write_log(&log_reader, chunk);
+                        write_cast(&cast_reader, chunk);
 
                         // Match the prompt's trailing colon to avoid firing on a
                         // pre-auth banner that merely contains the word.
@@ -103,6 +108,7 @@ impl PtySession {
             writer,
             child: Mutex::new(child),
             log,
+            cast,
         })
     }
 }
@@ -127,6 +133,10 @@ impl Transport for PtySession {
 
     fn set_log(&self, path: Option<&str>) -> Result<()> {
         open_log(&self.log, path)
+    }
+
+    fn set_cast(&self, path: Option<&str>, cols: u16, rows: u16) -> Result<()> {
+        open_cast(&self.cast, path, cols, rows)
     }
 }
 

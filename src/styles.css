@@ -752,3 +752,13 @@ body {
 .searchbar button:hover {
   border-color: var(--accent);
 }
+
+#rec.active {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+.tab-castrec {
+  color: var(--accent);
+  font-size: 9px;
+  line-height: 1;
+}

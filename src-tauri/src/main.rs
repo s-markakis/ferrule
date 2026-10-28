@@ -199,20 +199,8 @@ fn sanitize(name: &str) -> String {
 /// outside the repo and synced locations by default.
 #[tauri::command]
 fn log_start(id: String, name: String, app: tauri::AppHandle, state: State<AppState>) -> Result<String, String> {
-    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?.join("logs");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-    }
-    let ts = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let path = dir.join(format!("{}-{}.log", sanitize(&name), ts));
+    let path = evidence_dir(&app, "logs")?.join(format!("{}-{}.log", sanitize(&name), stamp()));
     let path_str = path.to_string_lossy().into_owned();
-
     let sessions = state.sessions.lock().unwrap();
     let s = sessions.get(&id).ok_or("no such session")?;
     s.set_log(Some(&path_str)).map_err(|e| e.to_string())?;
@@ -223,6 +211,43 @@ fn log_start(id: String, name: String, app: tauri::AppHandle, state: State<AppSt
 fn log_stop(id: String, state: State<AppState>) -> Result<(), String> {
     if let Some(s) = state.sessions.lock().unwrap().get(&id) {
         s.set_log(None).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn evidence_dir(app: &tauri::AppHandle, sub: &str) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?.join(sub);
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
+    }
+    Ok(dir)
+}
+
+fn stamp() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Start an asciinema cast recording of the session (replayable evidence).
+#[tauri::command]
+fn cast_start(id: String, name: String, cols: u16, rows: u16, app: tauri::AppHandle, state: State<AppState>) -> Result<String, String> {
+    let path = evidence_dir(&app, "casts")?.join(format!("{}-{}.cast", sanitize(&name), stamp()));
+    let path_str = path.to_string_lossy().into_owned();
+    let sessions = state.sessions.lock().unwrap();
+    let s = sessions.get(&id).ok_or("no such session")?;
+    s.set_cast(Some(&path_str), cols, rows).map_err(|e| e.to_string())?;
+    Ok(path_str)
+}
+
+#[tauri::command]
+fn cast_stop(id: String, state: State<AppState>) -> Result<(), String> {
+    if let Some(s) = state.sessions.lock().unwrap().get(&id) {
+        s.set_cast(None, 0, 0).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -346,6 +371,8 @@ fn main() {
             session_close,
             log_start,
             log_stop,
+            cast_start,
+            cast_stop,
             sessions_load,
             sessions_save,
             sftp_list,

@@ -5,6 +5,7 @@ mod pty;
 mod serial;
 mod sessions;
 mod sftp;
+mod snippets;
 mod transport;
 mod vault;
 
@@ -13,6 +14,7 @@ use pty::PtySession;
 use serde::Serialize;
 use serial::SerialSession;
 use sessions::SavedSession;
+use snippets::Snippet;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -267,6 +269,20 @@ fn sessions_save(app: tauri::AppHandle, sessions: Vec<SavedSession>) -> Result<(
     sessions::save(&sessions_path(&app)?, &sessions).map_err(|e| e.to_string())
 }
 
+fn snippets_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join("snippets.toml"))
+}
+
+#[tauri::command]
+fn snippets_load(app: tauri::AppHandle) -> Result<Vec<Snippet>, String> {
+    snippets::load(&snippets_path(&app)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn snippets_save(app: tauri::AppHandle, snippets: Vec<Snippet>) -> Result<(), String> {
+    snippets::save(&snippets_path(&app)?, &snippets).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn sftp_list(
     host: String,
@@ -375,6 +391,8 @@ fn main() {
             cast_stop,
             sessions_load,
             sessions_save,
+            snippets_load,
+            snippets_save,
             sftp_list,
             sftp_get,
             sftp_put,

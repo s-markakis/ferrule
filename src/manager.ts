@@ -203,6 +203,13 @@ export class SessionManager {
     for (const s of this.sessions.values()) s.setFontSize(px);
   }
 
+  // Send text (e.g. a snippet) to the active tab via the paste path — so a
+  // multi-line body still hits the guard and fans out to a broadcast group.
+  sendToActive(text: string) {
+    const s = this.active;
+    if (s) this.paste(s.id, text);
+  }
+
   searchNext(q: string) {
     this.active?.findNext(q);
   }

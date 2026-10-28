@@ -6,13 +6,13 @@
 //! the webview as `pty://data` events; input and resize come back in through
 //! Tauri commands.
 
-use crate::transport::Transport;
+use crate::transport::{emit_closed, emit_data, Transport};
 use anyhow::Result;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
 use std::sync::Mutex;
 use std::thread;
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 pub struct PtySession {
     master: Box<dyn MasterPty + Send>,
@@ -21,8 +21,8 @@ pub struct PtySession {
 }
 
 impl PtySession {
-    /// Run `cmd` under a fresh PTY and pump its output to the webview.
-    pub fn spawn(mut cmd: CommandBuilder, rows: u16, cols: u16, app: AppHandle) -> Result<Self> {
+    /// Run `cmd` under a fresh PTY and pump its output to the tab `id`.
+    pub fn spawn(id: String, mut cmd: CommandBuilder, rows: u16, cols: u16, app: AppHandle) -> Result<Self> {
         cmd.env("TERM", "xterm-256color");
 
         let pty_system = native_pty_system();
@@ -45,13 +45,13 @@ impl PtySession {
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => {
-                        let _ = app.emit("pty://exit", ());
+                        emit_closed(&app, &id);
                         break;
                     }
                     Ok(n) => {
                         // Raw bytes, not a String: a read can split a UTF-8
                         // sequence, and xterm.js decodes the byte stream itself.
-                        let _ = app.emit("pty://data", buf[..n].to_vec());
+                        emit_data(&app, &id, buf[..n].to_vec());
                     }
                 }
             }

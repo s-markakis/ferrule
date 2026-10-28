@@ -1,53 +1,36 @@
-import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
-import { WebglAddon } from "@xterm/addon-webgl";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
+import { SessionManager } from "./manager";
+import type { SavedSession } from "./types";
+import { savedToSpec, specToSaved } from "./types";
 
-const term = new Terminal({
-  fontFamily: '"SF Mono", Menlo, monospace',
-  fontSize: 13,
-  cursorBlink: true,
-  // Minimal dark theme; the real theming pass is a later roadmap item.
-  theme: { background: "#0b0e14", foreground: "#c5c8c6", cursor: "#c5c8c6" },
-});
-
-const fit = new FitAddon();
-term.loadAddon(fit);
-term.open(document.getElementById("terminal")!);
-try {
-  term.loadAddon(new WebglAddon());
-} catch {
-  // No WebGL (e.g. headless) — xterm falls back to the canvas renderer.
-}
-fit.fit();
-
+const termsEl = document.getElementById("terms")!;
+const tabsEl = document.getElementById("tabs")!;
 const statusEl = document.getElementById("status") as HTMLSpanElement;
 const targetEl = document.getElementById("target") as HTMLInputElement;
 const legacyEl = document.getElementById("legacy") as HTMLInputElement;
 const portEl = document.getElementById("serialPort") as HTMLSelectElement;
 const baudEl = document.getElementById("baud") as HTMLInputElement;
+const treeEl = document.getElementById("tree")!;
+const folderEl = document.getElementById("folder") as HTMLInputElement;
 
 function status(msg: string) {
   statusEl.textContent = msg;
 }
 
-// Transport output → terminal. Payload is a raw byte array decoded by xterm.
-listen<number[]>("pty://data", (e) => term.write(new Uint8Array(e.payload)));
-listen("pty://exit", () => term.write("\r\n\x1b[2m[session closed]\x1b[0m\r\n"));
+const mgr = new SessionManager(termsEl, tabsEl, (s) => status(s ? s.title : "no session"));
 
-// Terminal input → transport.
-term.onData((data) => void invoke("pty_write", { data }));
+// Backend output routed to the tab that owns it.
+listen<{ id: string; data: number[] }>("pty://data", (e) =>
+  mgr.route(e.payload.id, new Uint8Array(e.payload.data))
+);
+listen<{ id: string }>("pty://exit", (e) => mgr.markClosed(e.payload.id));
 
-// Keep the transport's window size in sync with the viewport.
-function sync() {
-  fit.fit();
-  void invoke("pty_resize", { rows: term.rows, cols: term.cols });
-}
-window.addEventListener("resize", sync);
+window.addEventListener("resize", () => mgr.fitActive());
 
-// Parse "user@host:port"; user and port are optional.
+// --- connect bar -> new tabs ---------------------------------------------
+
 function parseTarget(raw: string): { host: string; user?: string; port?: number } {
   let s = raw.trim();
   let user: string | undefined;
@@ -68,40 +51,31 @@ function parseTarget(raw: string): { host: string; user?: string; port?: number 
   return { host: s, user, port };
 }
 
-async function connectSsh() {
+function connectSsh() {
   const { host, user, port } = parseTarget(targetEl.value);
   if (!host) {
     status("enter user@host");
     return;
   }
-  term.reset();
-  fit.fit();
-  status(
-    `→ ${user ? user + "@" : ""}${host}${port ? ":" + port : ""}${
-      legacyEl.checked ? " (legacy)" : ""
-    }`
-  );
-  try {
-    await invoke("ssh_connect", {
-      host,
-      user,
-      port,
-      legacy: legacyEl.checked,
-      rows: term.rows,
-      cols: term.cols,
-    });
-    term.focus();
-  } catch (e) {
-    status(`error: ${e}`);
-  }
+  void mgr.open({ kind: "ssh", host, user, port, legacy: legacyEl.checked });
 }
 
-async function openLocal() {
-  term.reset();
-  fit.fit();
-  status("local shell");
-  await invoke("pty_spawn", { rows: term.rows, cols: term.cols });
-  term.focus();
+function openLocal() {
+  void mgr.open({ kind: "local" });
+}
+
+function connectSerial() {
+  const path = portEl.value;
+  if (!path) {
+    status("no serial port selected");
+    return;
+  }
+  const baud = parseInt(baudEl.value, 10);
+  if (!Number.isInteger(baud) || baud <= 0) {
+    status("invalid baud");
+    return;
+  }
+  void mgr.open({ kind: "serial", path, baud });
 }
 
 async function rescanPorts() {
@@ -117,7 +91,6 @@ async function rescanPorts() {
     }
     for (const p of ports) {
       const opt = document.createElement("option");
-      // Show the short device name; keep the full path as the value.
       opt.value = p;
       opt.textContent = p.replace(/^\/dev\//, "");
       portEl.appendChild(opt);
@@ -127,41 +100,110 @@ async function rescanPorts() {
   }
 }
 
-async function connectSerial() {
-  const path = portEl.value;
-  if (!path) {
-    status("no serial port selected");
-    return;
-  }
-  const baud = parseInt(baudEl.value, 10);
-  if (!Number.isInteger(baud) || baud <= 0) {
-    status("invalid baud");
-    return;
-  }
-  term.reset();
-  fit.fit();
-  status(`⇢ ${path.replace(/^\/dev\//, "")} @ ${baud} 8N1`);
+// --- saved-session tree ---------------------------------------------------
+
+let saved: SavedSession[] = [];
+
+async function loadTree() {
   try {
-    // 8N1, no flow control — the near-universal console default. The backend
-    // accepts parity/data/stop/flow overrides for when a device needs them.
-    await invoke("serial_connect", { path, baud });
-    term.focus();
+    saved = await invoke<SavedSession[]>("sessions_load");
   } catch (e) {
-    status(`error: ${e}`);
+    status(`load failed: ${e}`);
+    saved = [];
+  }
+  renderTree();
+}
+
+async function persist() {
+  try {
+    await invoke("sessions_save", { sessions: saved });
+  } catch (e) {
+    status(`save failed: ${e}`);
   }
 }
 
-document.getElementById("connect")!.addEventListener("click", () => void connectSsh());
-document.getElementById("local")!.addEventListener("click", () => void openLocal());
-document.getElementById("serial")!.addEventListener("click", () => void connectSerial());
+function renderTree() {
+  treeEl.innerHTML = "";
+  if (saved.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "tree-empty";
+    empty.textContent = "no saved sessions";
+    treeEl.appendChild(empty);
+    return;
+  }
+
+  // One level of grouping: ungrouped ("") first, then folders alphabetically.
+  const groups = new Map<string, SavedSession[]>();
+  for (const s of saved) {
+    const key = s.folder ?? "";
+    (groups.get(key) ?? groups.set(key, []).get(key)!).push(s);
+  }
+  const keys = [...groups.keys()].sort();
+
+  for (const key of keys) {
+    if (key) {
+      const h = document.createElement("div");
+      h.className = "folder";
+      h.textContent = key;
+      treeEl.appendChild(h);
+    }
+    for (const s of groups.get(key)!) {
+      const row = document.createElement("div");
+      row.className = "leaf kind-" + s.kind;
+
+      const label = document.createElement("span");
+      label.className = "leaf-label";
+      label.textContent = s.name;
+      label.title = s.kind;
+      label.addEventListener("click", () => void mgr.open(savedToSpec(s)));
+
+      const del = document.createElement("button");
+      del.className = "leaf-del";
+      del.textContent = "×";
+      del.title = "remove from tree";
+      del.addEventListener("click", (e) => {
+        e.stopPropagation();
+        saved = saved.filter((x) => x !== s);
+        renderTree();
+        void persist();
+      });
+
+      row.appendChild(label);
+      row.appendChild(del);
+      treeEl.appendChild(row);
+    }
+  }
+}
+
+function saveActive() {
+  const s = mgr.active;
+  if (!s) {
+    status("no active session to save");
+    return;
+  }
+  const folder = folderEl.value.trim() || undefined;
+  const entry = specToSaved(s.spec, s.title, folder);
+  saved.push(entry);
+  renderTree();
+  void persist();
+  status(`saved ${entry.name}${folder ? " / " + folder : ""}`);
+}
+
+// --- wiring ---------------------------------------------------------------
+
+document.getElementById("connect")!.addEventListener("click", connectSsh);
+document.getElementById("local")!.addEventListener("click", openLocal);
+document.getElementById("serial")!.addEventListener("click", connectSerial);
 document.getElementById("rescan")!.addEventListener("click", () => void rescanPorts());
+document.getElementById("save")!.addEventListener("click", saveActive);
 targetEl.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") void connectSsh();
+  if (e.key === "Enter") connectSsh();
 });
 baudEl.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") void connectSerial();
+  if (e.key === "Enter") connectSerial();
 });
 
-// Populate serial ports, then boot into a local shell.
+// Boot: list ports, load the tree, open a first local shell.
 void rescanPorts();
-void openLocal();
+void loadTree();
+openLocal();

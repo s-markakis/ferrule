@@ -3,19 +3,23 @@
 
 mod pty;
 mod serial;
+mod sessions;
 mod transport;
 
 use portable_pty::CommandBuilder;
 use pty::PtySession;
 use serial::SerialSession;
+use sessions::SavedSession;
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{Manager, State};
 use transport::Transport;
 
-/// Steps 1–3 hold a single session for the one window. The tabbed session
-/// manager (roadmap step 4) will replace this with a keyed map.
+/// Live sessions, keyed by the tab id the frontend assigns. Removing an entry
+/// drops its `Transport`, whose `Drop` tears down the reader/child.
 struct AppState {
-    session: Mutex<Option<Box<dyn Transport>>>,
+    sessions: Mutex<HashMap<String, Box<dyn Transport>>>,
 }
 
 /// Legacy SSH algorithm opt-ins for old network gear (old Cisco IOS, old
@@ -52,21 +56,21 @@ fn ssh_path() -> String {
     "ssh".into()
 }
 
-fn set_session(state: &State<AppState>, s: Box<dyn Transport>) {
-    // Assigning drops any previous session, whose Drop tears down its reader.
-    *state.session.lock().unwrap() = Some(s);
+fn insert(state: &State<AppState>, id: String, s: Box<dyn Transport>) {
+    state.sessions.lock().unwrap().insert(id, s);
 }
 
 #[tauri::command]
-fn pty_spawn(rows: u16, cols: u16, app: tauri::AppHandle, state: State<AppState>) -> Result<(), String> {
-    let s = PtySession::spawn(local_shell_cmd(), rows, cols, app).map_err(|e| e.to_string())?;
-    set_session(&state, Box::new(s));
+fn pty_spawn(id: String, rows: u16, cols: u16, app: tauri::AppHandle, state: State<AppState>) -> Result<(), String> {
+    let s = PtySession::spawn(id.clone(), local_shell_cmd(), rows, cols, app).map_err(|e| e.to_string())?;
+    insert(&state, id, Box::new(s));
     Ok(())
 }
 
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 fn ssh_connect(
+    id: String,
     host: String,
     port: Option<u16>,
     user: Option<String>,
@@ -101,8 +105,8 @@ fn ssh_connect(
     };
     cmd.arg(target);
 
-    let s = PtySession::spawn(cmd, rows, cols, app).map_err(|e| e.to_string())?;
-    set_session(&state, Box::new(s));
+    let s = PtySession::spawn(id.clone(), cmd, rows, cols, app).map_err(|e| e.to_string())?;
+    insert(&state, id, Box::new(s));
     Ok(())
 }
 
@@ -123,6 +127,7 @@ fn list_serial_ports() -> Result<Vec<String>, String> {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 fn serial_connect(
+    id: String,
     path: String,
     baud: u32,
     data_bits: Option<u8>,
@@ -133,6 +138,7 @@ fn serial_connect(
     state: State<AppState>,
 ) -> Result<(), String> {
     let s = SerialSession::open(
+        id.clone(),
         &path,
         baud,
         data_bits,
@@ -142,30 +148,51 @@ fn serial_connect(
         app,
     )
     .map_err(|e| e.to_string())?;
-    set_session(&state, Box::new(s));
+    insert(&state, id, Box::new(s));
     Ok(())
 }
 
 #[tauri::command]
-fn pty_write(data: String, state: State<AppState>) -> Result<(), String> {
-    if let Some(s) = state.session.lock().unwrap().as_ref() {
+fn pty_write(id: String, data: String, state: State<AppState>) -> Result<(), String> {
+    if let Some(s) = state.sessions.lock().unwrap().get(&id) {
         s.write(data.as_bytes()).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
 #[tauri::command]
-fn pty_resize(rows: u16, cols: u16, state: State<AppState>) -> Result<(), String> {
-    if let Some(s) = state.session.lock().unwrap().as_ref() {
+fn pty_resize(id: String, rows: u16, cols: u16, state: State<AppState>) -> Result<(), String> {
+    if let Some(s) = state.sessions.lock().unwrap().get(&id) {
         s.resize(rows, cols).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
+#[tauri::command]
+fn session_close(id: String, state: State<AppState>) {
+    // Dropping the removed Transport tears down its reader/child.
+    state.sessions.lock().unwrap().remove(&id);
+}
+
+fn sessions_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    Ok(dir.join("sessions.toml"))
+}
+
+#[tauri::command]
+fn sessions_load(app: tauri::AppHandle) -> Result<Vec<SavedSession>, String> {
+    sessions::load(&sessions_path(&app)?).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sessions_save(app: tauri::AppHandle, sessions: Vec<SavedSession>) -> Result<(), String> {
+    sessions::save(&sessions_path(&app)?, &sessions).map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(AppState {
-            session: Mutex::new(None),
+            sessions: Mutex::new(HashMap::new()),
         })
         .invoke_handler(tauri::generate_handler![
             pty_spawn,
@@ -173,7 +200,10 @@ fn main() {
             list_serial_ports,
             serial_connect,
             pty_write,
-            pty_resize
+            pty_resize,
+            session_close,
+            sessions_load,
+            sessions_save
         ])
         .run(tauri::generate_context!())
         .expect("error while running ferrule");

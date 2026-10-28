@@ -1,0 +1,54 @@
+// A live session's connection parameters. The tag decides which backend
+// command opens it; the frontend never stores secrets here.
+export type Spec =
+  | { kind: "local" }
+  | { kind: "ssh"; host: string; user?: string; port?: number; legacy: boolean }
+  | { kind: "serial"; path: string; baud: number };
+
+// Mirrors the Rust SavedSession (sessions.rs) — the TOML tree rows.
+export interface SavedSession {
+  name: string;
+  folder?: string;
+  kind: "local" | "ssh" | "serial";
+  host?: string;
+  user?: string;
+  port?: number;
+  legacy?: boolean;
+  path?: string;
+  baud?: number;
+}
+
+export function specTitle(spec: Spec): string {
+  switch (spec.kind) {
+    case "local":
+      return "local";
+    case "ssh":
+      return `${spec.user ? spec.user + "@" : ""}${spec.host}${spec.port ? ":" + spec.port : ""}`;
+    case "serial":
+      return `${spec.path.replace(/^\/dev\//, "")}@${spec.baud}`;
+  }
+}
+
+export function specToSaved(spec: Spec, name: string, folder?: string): SavedSession {
+  const s: SavedSession = { name, folder, kind: spec.kind };
+  if (spec.kind === "ssh") {
+    s.host = spec.host;
+    s.user = spec.user;
+    s.port = spec.port;
+    s.legacy = spec.legacy;
+  } else if (spec.kind === "serial") {
+    s.path = spec.path;
+    s.baud = spec.baud;
+  }
+  return s;
+}
+
+export function savedToSpec(s: SavedSession): Spec {
+  if (s.kind === "ssh") {
+    return { kind: "ssh", host: s.host ?? "", user: s.user, port: s.port, legacy: !!s.legacy };
+  }
+  if (s.kind === "serial") {
+    return { kind: "serial", path: s.path ?? "", baud: s.baud ?? 9600 };
+  }
+  return { kind: "local" };
+}

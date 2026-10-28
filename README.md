@@ -9,13 +9,15 @@ counterpart to the AI-drivable path.
 
 ## Status
 
-**Steps 1–3: local shell + SSH + serial.** A Tauri 2 window hosting xterm.js
-over a single session behind a `Transport` trait. Local shell and SSH both run
-as a command under a PTY (SSH = the **system `ssh` binary**, so ferrule inherits
-everything OpenSSH does — legacy kex/ciphers, `known_hosts`, keys, ssh-agent,
-`ProxyJump`, `ssh_config` — for almost no code). Serial is a direct port stream
-with the same output contract. A connect bar drives all three
-(`user@host[:port]` + `legacy` toggle; serial port dropdown + baud).
+**Steps 1–4: three transports, tabs, and a saved-session tree.** A Tauri 2
+window hosting xterm.js. Every session sits behind a `Transport` trait: local
+shell and SSH run as a command under a PTY (SSH = the **system `ssh` binary**, so
+ferrule inherits everything OpenSSH does — legacy kex/ciphers, `known_hosts`,
+keys, ssh-agent, `ProxyJump`, `ssh_config` — for almost no code); serial is a
+direct port stream. The backend keeps an id-keyed map of live sessions and tags
+output events with the tab id, so the UI runs **many concurrent tabs**. A
+sidebar holds a **persisted session tree** (click to open; ★ to save the active
+tab; grouped by folder). A connect bar drives all three transports.
 
 ## Stack
 
@@ -58,7 +60,8 @@ fine, just slower. Edit the `target-dir` path for your checkout.
 3. ✅ Serial transport — `serialport` crate; enumerate ports (`cu.*` on macOS,
    `tty.*` filtered out), baud picker, 8N1/no-flow default with parity/data/stop/
    flow overrides plumbed in the backend
-4. Tabs + persisted session tree (TOML, folders)
+4. ✅ Tabs (id-keyed sessions) + persisted session tree — TOML in the app
+   config dir, one level of folders, **no secrets stored** (host/user/port only)
 5. Credential vault — **qsafe-backed**, unlocked once per app session
 6. Broadcast input — type once, send to many selected sessions
 7. Per-session logging + keyword highlighting

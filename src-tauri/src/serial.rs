@@ -6,7 +6,7 @@
 //! short read timeout keeps the thread responsive to the stop flag so a
 //! replaced session doesn't leave a thread blocked on a vanished device.
 
-use crate::transport::Transport;
+use crate::transport::{emit_closed, emit_data, Transport};
 use anyhow::Result;
 use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
 use std::io::{self, Read, Write};
@@ -23,6 +23,7 @@ pub struct SerialSession {
 impl SerialSession {
     #[allow(clippy::too_many_arguments)]
     pub fn open(
+        id: String,
         path: &str,
         baud: u32,
         data_bits: Option<u8>,
@@ -70,14 +71,12 @@ impl SerialSession {
             while !stop_reader.load(Ordering::Relaxed) {
                 match reader.read(&mut buf) {
                     Ok(0) => {}
-                    Ok(n) => {
-                        let _ = tauri::Emitter::emit(&app, "pty://data", buf[..n].to_vec());
-                    }
+                    Ok(n) => emit_data(&app, &id, buf[..n].to_vec()),
                     // No byte within the timeout window — normal for an idle line.
                     Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
                     Err(_) => {
                         // Device unplugged or hard error.
-                        let _ = tauri::Emitter::emit(&app, "pty://exit", ());
+                        emit_closed(&app, &id);
                         break;
                     }
                 }

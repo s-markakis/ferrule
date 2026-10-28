@@ -7,28 +7,42 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
-    <div id="bar">
-      <input
-        id="target"
-        type="text"
-        placeholder="user@host[:port]  — ↵ to connect"
-        autocomplete="off"
-        autocapitalize="off"
-        spellcheck="false"
-      />
-      <label class="chk" title="append legacy kex/cipher/host-key algorithms for old gear">
-        <input type="checkbox" id="legacy" /> legacy
-      </label>
-      <button id="connect">SSH</button>
-      <button id="local">local</button>
-      <span class="sep"></span>
-      <select id="serialPort" title="serial port (cu.* on macOS)"></select>
-      <input id="baud" type="text" inputmode="numeric" value="9600" title="baud rate" />
-      <button id="serial">serial</button>
-      <button id="rescan" title="rescan serial ports">⟳</button>
-      <span id="status"></span>
+    <div id="app">
+      <aside id="sidebar">
+        <div class="side-head">
+          <span class="side-title">Sessions</span>
+          <input id="folder" type="text" placeholder="folder" title="folder for the active session when you hit ★" />
+          <button id="save" title="save the active session to the tree">★</button>
+        </div>
+        <div id="tree"></div>
+      </aside>
+
+      <main id="main">
+        <div id="bar">
+          <input
+            id="target"
+            type="text"
+            placeholder="user@host[:port]  — ↵ to connect"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+          />
+          <label class="chk" title="append legacy kex/cipher/host-key algorithms for old gear">
+            <input type="checkbox" id="legacy" /> legacy
+          </label>
+          <button id="connect">SSH</button>
+          <button id="local">local</button>
+          <span class="sep"></span>
+          <select id="serialPort" title="serial port (cu.* on macOS)"></select>
+          <input id="baud" type="text" inputmode="numeric" value="9600" title="baud rate" />
+          <button id="serial">serial</button>
+          <button id="rescan" title="rescan serial ports">⟳</button>
+          <span id="status"></span>
+        </div>
+        <div id="tabs"></div>
+        <div id="terms"></div>
+      </main>
     </div>
-    <div id="terminal"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

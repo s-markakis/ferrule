@@ -210,6 +210,14 @@ export class SessionManager {
     if (s) this.paste(s.id, text);
   }
 
+  // Copilot context: the current selection if any, else recent scrollback.
+  activeContext(lines = 40): string {
+    const s = this.active;
+    if (!s) return "";
+    const sel = s.selection();
+    return sel && sel.trim() ? sel : s.recentText(lines);
+  }
+
   // Send raw text to every broadcast-group member (used by the dedicated
   // broadcast input bar). Falls back to the active tab if the group is empty.
   sendToGroup(text: string) {

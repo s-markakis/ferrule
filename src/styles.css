@@ -1002,3 +1002,78 @@ body {
 #bridgeRun:hover {
   border-color: var(--accent);
 }
+
+/* ---- copilot panel ---- */
+.ai-box {
+  width: min(680px, 94vw);
+  height: 74vh;
+}
+.ai-box .snip-head #aiMode {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 6px;
+  font: inherit;
+}
+.ai-device {
+  color: var(--muted);
+  flex: 1;
+}
+.ai-context {
+  height: 120px;
+  resize: vertical;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  font: inherit;
+  white-space: pre;
+  overflow: auto;
+}
+.ai-context:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+#aiQuestion {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font: inherit;
+}
+#aiQuestion:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.snip-add #aiAsk,
+.snip-add #aiSend {
+  background: var(--line);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  padding: 5px 12px;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.snip-add #aiAsk:hover,
+.snip-add #aiSend:hover {
+  border-color: var(--accent);
+}
+.ai-answer {
+  flex: 1;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--fg);
+}

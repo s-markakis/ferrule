@@ -18,3 +18,4 @@ portable-pty = "0.8"
 serialport = "4"
 anyhow = "1"
 zeroize = "1"
+ureq = { version = "2", default-features = false, features = ["json"] }

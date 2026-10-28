@@ -107,6 +107,22 @@ export class Session {
     this.term.options.theme = termTheme();
   }
 
+  // The last `lines` of the scrollback as plain text — context for the copilot.
+  recentText(lines = 40): string {
+    const buf = this.term.buffer.active;
+    const total = buf.length;
+    const out: string[] = [];
+    for (let i = Math.max(0, total - lines); i < total; i++) {
+      const line = buf.getLine(i);
+      if (line) out.push(line.translateToString(true));
+    }
+    return out.join("\n").replace(/\n+$/, "");
+  }
+
+  selection(): string {
+    return this.term.getSelection();
+  }
+
   setFontSize(px: number) {
     this.term.options.fontSize = px;
     this.fitResize();

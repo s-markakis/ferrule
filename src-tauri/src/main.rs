@@ -1,6 +1,7 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod copilot;
 mod netssh;
 mod pty;
 mod serial;
@@ -20,6 +21,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Manager, State};
+use copilot::copilot_ask;
 use netssh::{netssh_run, netssh_sessions, netssh_up};
 use transport::Transport;
 use vault::Vault;
@@ -401,6 +403,7 @@ fn main() {
             netssh_up,
             netssh_sessions,
             netssh_run,
+            copilot_ask,
             vault_status,
             vault_init,
             vault_unlock,

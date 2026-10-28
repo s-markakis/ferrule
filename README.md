@@ -90,8 +90,8 @@ fine, just slower. Edit the `target-dir` path for your checkout.
    that holds a multi-line paste for confirmation (showing line count, target
    count when broadcasting, and device), on by default
 9. ✅ SFTP panel (list/navigate/download/upload via the system `sftp`, key/agent
-   auth; drag-&-drop upload) · ◧ netssh/golem bridge — increment 1 (shared-session
-   console pane) built; golem copilot next (see below)
+   auth; drag-&-drop upload) · ✅ netssh/golem bridge — shared-session console
+   pane + local-model copilot (explain/suggest/fix/generate-config); see below
 
 ### Beyond the roadmap
 
@@ -143,9 +143,16 @@ selected one (`run`), showing cleaned output. It's command-oriented (not a raw
 PTY), so it's a console, not an xterm tab. Socket path: `$NETSSH_SOCK`, else
 `$XDG_STATE_HOME/netssh/d.sock`, else `~/.local/state/netssh/d.sock`.
 
-**Next:** answer `awaiting_input` confirmations (`send_raw`) from the pane;
-snapshot/config-diff; and the golem *copilot* direction (explain/suggest/
-generate-config against the active session's device context).
+**Copilot (`ai` button):** a local-model copilot — explain / suggest-next /
+diagnose-fix / generate-config — over the active tab's output (selection, else
+recent scrollback) and detected device. It calls the *same* OpenAI-compatible
+endpoint golem uses, honouring `GOLEM_BASE_URL` / `GOLEM_MODEL` /
+`GOLEM_API_KEY` (ollama at `127.0.0.1:11434/v1`, `qwen2.5-coder:14b` by
+default), so the model never leaves the box. A generated config's code block
+goes back to the terminal through the paste-guard with one click.
+
+**Next:** answer `awaiting_input` confirmations (`send_raw`) from the console
+pane; snapshot / config-diff.
 
 ### macOS serial gotcha
 

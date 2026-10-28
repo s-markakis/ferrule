@@ -396,21 +396,15 @@ themeBtn.addEventListener("click", () => {
   setTheme(!document.body.classList.contains("dark"));
   mgr.applyTheme(); // re-theme open terminals
 });
-const sftpBtn = document.getElementById("sftp") as HTMLButtonElement;
-sftpBtn.addEventListener("click", () => {
+// Panel openers (reached via the ⌘K palette — no longer toolbar buttons).
+function doSftp() {
   const s = mgr.active;
   if (!s || s.spec.kind !== "ssh") {
     status("SFTP needs an active SSH tab");
     return;
   }
   openSftp({ host: s.spec.host, user: s.spec.user, port: s.spec.port, legacy: s.spec.legacy });
-});
-const snipBtn = document.getElementById("snip") as HTMLButtonElement;
-snipBtn.addEventListener("click", openSnippets);
-const netsshBtn = document.getElementById("netssh") as HTMLButtonElement;
-netsshBtn.addEventListener("click", openBridge);
-const aiBtn = document.getElementById("ai") as HTMLButtonElement;
-aiBtn.addEventListener("click", openCopilot);
+}
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !pasteModal.classList.contains("hidden")) closePaste();
 });
@@ -561,10 +555,10 @@ function buildCommands(): PaletteCommand[] {
     { title: "Toggle recording (active tab)", run: () => clickBtn("rec") },
     { title: "Toggle keyword highlight", run: () => clickBtn("hl") },
     { title: "Toggle light / dark", run: () => clickBtn("theme") },
-    { title: "Open SFTP browser", run: () => clickBtn("sftp") },
-    { title: "Open snippets", run: () => clickBtn("snip") },
-    { title: "Open netssh console", run: () => clickBtn("netssh") },
-    { title: "Open copilot (ai)", run: () => clickBtn("ai") },
+    { title: "Open SFTP browser", run: doSftp },
+    { title: "Open snippets", run: openSnippets },
+    { title: "Open netssh console", run: openBridge },
+    { title: "Open copilot (ai)", run: openCopilot },
     { title: "Save active session to tree (★)", run: () => clickBtn("save") },
     { title: "Vault: unlock / lock", run: () => clickBtn("vaultBtn") },
   ];

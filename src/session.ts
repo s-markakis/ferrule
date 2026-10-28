@@ -25,7 +25,7 @@ export interface SessionHooks {
 export class Session {
   readonly id: string;
   spec: Spec;
-  readonly title: string;
+  title: string;
   readonly term: Terminal;
   readonly el: HTMLDivElement;
   device: Device = "unknown";

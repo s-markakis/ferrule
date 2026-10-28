@@ -1171,3 +1171,28 @@ body {
   color: var(--muted);
   font-style: italic;
 }
+
+/* ---- tab strip group separator + inline rename ---- */
+.tsep {
+  width: 1px;
+  align-self: center;
+  height: 16px;
+  margin: 4px 6px 0 2px;
+  background: var(--line2);
+  flex-shrink: 0;
+}
+.tab-rename {
+  width: 120px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 1px 4px;
+  font: inherit;
+}
+.tab-rename:focus {
+  outline: none;
+}
+.tab[draggable="true"] {
+  cursor: grab;
+}

@@ -31,6 +31,7 @@ export class SessionManager {
   private group = new Set<string>(); // tabs selected for broadcast
   private logging = new Set<string>(); // tabs currently logging
   private recording = new Set<string>(); // tabs recording an asciinema cast
+  private dragId: string | null = null; // tab being dragged
   private guard = true; // paste-guard: confirm multi-line pastes
 
   constructor(
@@ -68,6 +69,29 @@ export class SessionManager {
 
   closeActive() {
     if (this.activeId) void this.close(this.activeId);
+  }
+
+  rename(id: string, title: string) {
+    const s = this.sessions.get(id);
+    if (!s || !title.trim()) return;
+    s.title = title.trim();
+    void invoke("session_meta", { id, label: s.title });
+    this.renderTabs();
+    if (id === this.activeId) this.onActiveChange(s);
+  }
+
+  // Move tab `fromId` to the position of `toId` (drag reorder). Map keeps
+  // insertion order, so we rebuild it in the new order.
+  reorder(fromId: string, toId: string) {
+    if (fromId === toId) return;
+    const entries = [...this.sessions.entries()];
+    const from = entries.findIndex(([id]) => id === fromId);
+    const to = entries.findIndex(([id]) => id === toId);
+    if (from < 0 || to < 0) return;
+    const [moved] = entries.splice(from, 1);
+    entries.splice(to, 0, moved);
+    this.sessions = new Map(entries);
+    this.renderTabs();
   }
 
   // Keystrokes from a tab: fan out to the whole group when broadcasting and the
@@ -368,6 +392,18 @@ export class SessionManager {
         (s.closed ? " closed" : "") +
         (this.broadcasting && member ? " member" : "");
 
+      // Drag to reorder.
+      tab.draggable = true;
+      tab.addEventListener("dragstart", () => {
+        this.dragId = id;
+      });
+      tab.addEventListener("dragover", (e) => e.preventDefault());
+      tab.addEventListener("drop", (e) => {
+        e.preventDefault();
+        if (this.dragId) this.reorder(this.dragId, id);
+        this.dragId = null;
+      });
+
       // Broadcast-membership dot — shown only while broadcasting.
       if (this.broadcasting) {
         const dot = document.createElement("button");
@@ -407,6 +443,22 @@ export class SessionManager {
       label.className = "tab-label";
       label.textContent = s.title;
       label.addEventListener("click", () => this.activate(id));
+      // Double-click to rename.
+      label.addEventListener("dblclick", (e) => {
+        e.stopPropagation();
+        const input = document.createElement("input");
+        input.className = "tab-rename";
+        input.value = s.title;
+        label.replaceWith(input);
+        input.focus();
+        input.select();
+        const commit = () => this.rename(id, input.value);
+        input.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter") commit();
+          else if (ev.key === "Escape") this.renderTabs();
+        });
+        input.addEventListener("blur", commit);
+      });
 
       tab.appendChild(label);
 

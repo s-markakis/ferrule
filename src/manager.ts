@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { Session } from "./session";
 import type { Spec } from "./types";
 import { sshKey } from "./types";
+import type { Device } from "./detect";
+import { deviceShort } from "./detect";
 
 function newId(): string {
   try {
@@ -9,6 +11,15 @@ function newId(): string {
   } catch {
     return "s-" + Math.random().toString(36).slice(2) + Date.now().toString(36);
   }
+}
+
+// A multi-line paste awaiting the user's confirmation.
+export interface PasteRequest {
+  text: string;
+  lineCount: number;
+  targetCount: number; // how many sessions it would hit (broadcast-aware)
+  device: Device;
+  commit: () => void;
 }
 
 // Owns the live tabs: creation, switching, closing, and routing backend output
@@ -19,11 +30,13 @@ export class SessionManager {
   private broadcasting = false;
   private group = new Set<string>(); // tabs selected for broadcast
   private logging = new Set<string>(); // tabs currently logging
+  private guard = true; // paste-guard: confirm multi-line pastes
 
   constructor(
     private readonly termsEl: HTMLElement,
     private readonly tabsEl: HTMLElement,
-    private readonly onActiveChange: (s: Session | null) => void
+    private readonly onActiveChange: (s: Session | null) => void,
+    private readonly requestPaste: (req: PasteRequest) => void
   ) {}
 
   get active(): Session | null {
@@ -93,9 +106,43 @@ export class SessionManager {
     this.renderTabs();
   }
 
+  setGuard(on: boolean) {
+    this.guard = on;
+  }
+
+  // Decide what to do with a paste from tab `id`. Single-line pastes (one
+  // command) always pass through. A multi-line paste with the guard on is held
+  // for confirmation — the riskiest case being a config block fanned out to a
+  // broadcast group of live routers.
+  private handlePaste(id: string, text: string): boolean {
+    if (!this.guard || !text.includes("\n")) return false;
+    const lineCount = text.replace(/\n$/, "").split("\n").length;
+    const broadcasting = this.broadcasting && this.group.has(id);
+    const targetCount = broadcasting
+      ? [...this.group].filter((t) => this.sessions.has(t)).length
+      : 1;
+    this.requestPaste({
+      text,
+      lineCount,
+      targetCount,
+      device: this.sessions.get(id)?.device ?? "unknown",
+      commit: () => this.handleInput(id, text),
+    });
+    return true;
+  }
+
+  private onDeviceDetected(id: string) {
+    this.renderTabs();
+    if (id === this.activeId) this.onActiveChange(this.sessions.get(id) ?? null);
+  }
+
   async open(spec: Spec) {
     const id = newId();
-    const s = new Session(id, spec, (data) => this.handleInput(id, data));
+    const s = new Session(id, spec, {
+      onInput: (data) => this.handleInput(id, data),
+      onPaste: (text) => this.handlePaste(id, text),
+      onDevice: () => this.onDeviceDetected(id),
+    });
     this.sessions.set(id, s);
     this.termsEl.appendChild(s.el);
     this.activate(id); // display it so fit() measures the real size
@@ -204,6 +251,13 @@ export class SessionManager {
         rec.textContent = "●";
         rec.title = "logging to file";
         tab.appendChild(rec);
+      }
+
+      if (s.device !== "unknown") {
+        const dev = document.createElement("span");
+        dev.className = "tab-dev dev-" + s.device;
+        dev.textContent = deviceShort(s.device);
+        tab.appendChild(dev);
       }
 
       const label = document.createElement("span");

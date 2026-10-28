@@ -52,13 +52,28 @@
         </div>
         <div id="tabstrip">
           <button id="cast" title="broadcast typing to the selected tabs">⇉ cast</button>
+          <button id="guard" title="confirm multi-line pastes before sending">⛉ guard</button>
           <button id="log" title="log the active session to a file">● log</button>
           <button id="hl" title="highlight keywords (errors, warnings, up/ok)">hl</button>
           <div id="tabs"></div>
         </div>
+        <div id="banner" class="banner"></div>
         <div id="terms"></div>
       </main>
     </div>
+
+    <div id="pasteModal" class="modal hidden">
+      <div class="modal-box">
+        <div class="modal-title">Confirm paste</div>
+        <div id="pasteInfo" class="modal-info"></div>
+        <pre id="pastePreview" class="modal-preview"></pre>
+        <div class="modal-actions">
+          <button id="pasteCancel">Cancel</button>
+          <button id="pasteSend">Send</button>
+        </div>
+      </div>
+    </div>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

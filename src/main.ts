@@ -2,9 +2,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
 import { SessionManager } from "./manager";
+import type { PasteRequest } from "./manager";
+import type { Session } from "./session";
 import type { SavedSession } from "./types";
 import { savedToSpec, specToSaved, sshKey } from "./types";
 import { toggleHighlight } from "./highlight";
+import { deviceLabel, isNetworkDevice } from "./detect";
 
 const termsEl = document.getElementById("terms")!;
 const tabsEl = document.getElementById("tabs")!;
@@ -25,11 +28,65 @@ function status(msg: string) {
   statusEl.textContent = msg;
 }
 
-const mgr = new SessionManager(termsEl, tabsEl, (s) => {
-  status(s ? s.title : "no session");
-  // Keep the log toggle in sync with the newly-active tab.
-  document.getElementById("log")?.classList.toggle("active", !!s && mgr.isLogging(s.id));
+// --- paste-guard modal ----------------------------------------------------
+
+const pasteModal = document.getElementById("pasteModal")!;
+const pasteInfoEl = document.getElementById("pasteInfo")!;
+const pastePreviewEl = document.getElementById("pastePreview")!;
+const pasteSendBtn = document.getElementById("pasteSend") as HTMLButtonElement;
+const pasteCancelBtn = document.getElementById("pasteCancel") as HTMLButtonElement;
+let pendingPaste: (() => void) | null = null;
+
+function requestPaste(req: PasteRequest) {
+  pendingPaste = req.commit;
+  const tgt = req.targetCount > 1 ? `⚠ ${req.targetCount} sessions (broadcast)` : "1 session";
+  const dev = req.device !== "unknown" ? ` · ${deviceLabel(req.device)}` : "";
+  pasteInfoEl.textContent = `${req.lineCount} lines → ${tgt}${dev}`;
+  pasteInfoEl.className =
+    "modal-info" + (req.targetCount > 1 || req.device === "cisco-config" ? " danger" : "");
+  const lines = req.text.split("\n");
+  pastePreviewEl.textContent =
+    lines.slice(0, 14).join("\n") +
+    (lines.length > 14 ? `\n… (+${lines.length - 14} more lines)` : "");
+  pasteModal.classList.remove("hidden");
+}
+
+function closePaste() {
+  pasteModal.classList.add("hidden");
+  pendingPaste = null;
+}
+
+pasteSendBtn.addEventListener("click", () => {
+  const commit = pendingPaste;
+  closePaste();
+  commit?.();
 });
+pasteCancelBtn.addEventListener("click", closePaste);
+
+// --- live-device banner ---------------------------------------------------
+
+function updateBanner(s: Session | null) {
+  const banner = document.getElementById("banner")!;
+  if (s && isNetworkDevice(s.device)) {
+    banner.textContent = `live device · ${deviceLabel(s.device)}`;
+    banner.className = "banner show" + (s.device === "cisco-config" ? " danger" : "");
+  } else {
+    banner.className = "banner";
+    banner.textContent = "";
+  }
+}
+
+const mgr = new SessionManager(
+  termsEl,
+  tabsEl,
+  (s) => {
+    status(s ? s.title : "no session");
+    // Keep the log toggle + banner in sync with the newly-active tab.
+    document.getElementById("log")?.classList.toggle("active", !!s && mgr.isLogging(s.id));
+    updateBanner(s);
+  },
+  requestPaste
+);
 
 // Backend output routed to the tab that owns it.
 listen<{ id: string; data: number[] }>("pty://data", (e) =>
@@ -295,6 +352,16 @@ hlBtn.addEventListener("click", () => {
   const on = toggleHighlight();
   hlBtn.classList.toggle("active", on);
   status(on ? "keyword highlighting on" : "keyword highlighting off");
+});
+const guardBtn = document.getElementById("guard") as HTMLButtonElement;
+guardBtn.classList.add("active"); // paste-guard defaults on
+guardBtn.addEventListener("click", () => {
+  const on = guardBtn.classList.toggle("active");
+  mgr.setGuard(on);
+  status(on ? "paste-guard on" : "paste-guard off");
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !pasteModal.classList.contains("hidden")) closePaste();
 });
 targetEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") connectSsh();

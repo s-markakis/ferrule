@@ -335,7 +335,8 @@ body {
   color: #f7768e;
   border-color: #f7768e;
 }
-#hl.active {
+#hl.active,
+#guard.active {
   color: var(--accent);
   border-color: var(--accent);
 }
@@ -395,6 +396,110 @@ body {
   color: #f7768e;
   font-size: 9px;
   line-height: 1;
+}
+
+.tab-dev {
+  font-size: 9px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--line);
+  letter-spacing: 0.03em;
+}
+.dev-cisco,
+.dev-cisco-config {
+  color: #7aa2f7;
+}
+.dev-mikrotik {
+  color: #e0af68;
+}
+.dev-linux {
+  color: var(--muted);
+}
+
+/* ---- live-device banner ---- */
+
+.banner {
+  display: none;
+}
+.banner.show {
+  display: block;
+  padding: 3px 10px;
+  font-size: 11px;
+  background: #1a2130;
+  color: #e0af68;
+  border-bottom: 1px solid var(--line);
+}
+.banner.show.danger {
+  background: #2a1620;
+  color: #f7768e;
+}
+
+/* ---- paste-guard modal ---- */
+
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.55);
+}
+.modal.hidden {
+  display: none;
+}
+.modal-box {
+  width: min(560px, 90vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--panel);
+  border: 1px solid var(--line2);
+  border-radius: 8px;
+}
+.modal-title {
+  color: var(--fg);
+  font-size: 13px;
+}
+.modal-info {
+  color: var(--muted);
+}
+.modal-info.danger {
+  color: #f7768e;
+}
+.modal-preview {
+  margin: 0;
+  padding: 8px;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--fg);
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.modal-actions button {
+  background: var(--line);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  padding: 6px 14px;
+  font: inherit;
+  cursor: pointer;
+}
+#pasteSend {
+  color: #f7768e;
+  border-color: #f7768e;
+}
+#pasteSend:hover {
+  background: #2a1620;
 }
 
 .tab-label {

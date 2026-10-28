@@ -72,7 +72,10 @@ fine, just slower. Edit the `target-dir` path for your checkout.
 7. ✅ Per-session logging (backend tee → 0700 logs dir, per-tab ● indicator) +
    keyword highlighting (opt-in SGR injection: errors red, warnings yellow,
    up/ok green)
-8. Device awareness — prompt detection, paste-guard, safe-mode banner
+8. ✅ Device awareness — prompt detection (Cisco IOS incl. config mode,
+   MikroTik RouterOS, shell → per-tab badge + live-device banner); **paste-guard**
+   that holds a multi-line paste for confirmation (showing line count, target
+   count when broadcasting, and device), on by default
 9. SFTP panel + optional MCP bridge to `netssh` / `golem`
 
 ### Legacy SSH (the step-2 risk, now resolved)
@@ -117,6 +120,8 @@ penetration testing of devices you own or have written permission to access.
   session tree (TOML) stores host/user/port but **never** secrets.
 - Session logs may capture sensitive output — they are gitignored and belong
   outside synced/world-readable locations.
-- The paste-guard (step 8) exists to stop fat-fingered config pushes to live gear.
+- The paste-guard holds any multi-line paste for confirmation before it reaches
+  a session — the worst case being a config block fanned out to a broadcast
+  group of live routers. On by default; single-line pastes always pass through.
 
 [`netssh`]: https://github.com/SP1R4

@@ -182,6 +182,7 @@ export class SessionManager {
       onDevice: () => this.onDeviceDetected(id),
     });
     this.sessions.set(id, s);
+    void invoke("session_meta", { id, label: s.title }); // label for the control socket
     this.termsEl.appendChild(s.el);
     this.activate(id); // display it so fit() measures the real size
     await this.spawnBackend(s);

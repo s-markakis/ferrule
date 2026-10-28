@@ -7,6 +7,7 @@
 
 use anyhow::Result;
 use serde::Serialize;
+use std::collections::VecDeque;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::sync::{Arc, Mutex};
@@ -22,6 +23,33 @@ pub trait Transport: Send {
     fn set_log(&self, path: Option<&str>) -> Result<()>;
     /// Start (Some path) or stop (None) an asciinema cast recording.
     fn set_cast(&self, path: Option<&str>, cols: u16, rows: u16) -> Result<()>;
+    /// A snapshot of the recent output ring — what the control socket (and thus
+    /// Claude Code) reads back from a session.
+    fn recent(&self) -> Vec<u8>;
+}
+
+/// A bounded ring of recent output bytes, shared with the reader thread so the
+/// control socket can read a session back without the frontend.
+pub type RingSink = Arc<Mutex<VecDeque<u8>>>;
+
+const RING_CAP: usize = 64 * 1024;
+
+pub fn new_ring_sink() -> RingSink {
+    Arc::new(Mutex::new(VecDeque::new()))
+}
+
+pub fn push_ring(sink: &RingSink, chunk: &[u8]) {
+    if let Ok(mut r) = sink.lock() {
+        r.extend(chunk.iter().copied());
+        let over = r.len().saturating_sub(RING_CAP);
+        if over > 0 {
+            r.drain(0..over);
+        }
+    }
+}
+
+pub fn ring_snapshot(sink: &RingSink) -> Vec<u8> {
+    sink.lock().map(|r| r.iter().copied().collect()).unwrap_or_default()
 }
 
 /// A session's optional log file, shared between the session and its reader

@@ -1,6 +1,7 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod control;
 mod copilot;
 mod netssh;
 mod pty;
@@ -19,7 +20,7 @@ use sessions::SavedSession;
 use snippets::Snippet;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::{Manager, State};
 use copilot::copilot_ask;
 use netssh::{netssh_run, netssh_sessions, netssh_up};
@@ -29,7 +30,10 @@ use vault::Vault;
 /// Live sessions, keyed by the tab id the frontend assigns. Removing an entry
 /// drops its `Transport`, whose `Drop` tears down the reader/child.
 struct AppState {
-    sessions: Mutex<HashMap<String, Box<dyn Transport>>>,
+    // Arc so the control-socket listener thread can share them with the
+    // Tauri command handlers.
+    sessions: Arc<Mutex<HashMap<String, Box<dyn Transport>>>>,
+    meta: Arc<Mutex<HashMap<String, String>>>, // id -> human label, for the control socket
 }
 
 /// Legacy SSH algorithm opt-ins for old network gear (old Cisco IOS, old
@@ -190,6 +194,13 @@ fn pty_resize(id: String, rows: u16, cols: u16, state: State<AppState>) -> Resul
 fn session_close(id: String, state: State<AppState>) {
     // Dropping the removed Transport tears down its reader/child (and its log).
     state.sessions.lock().unwrap().remove(&id);
+    state.meta.lock().unwrap().remove(&id);
+}
+
+/// Register a human label for a session (shown over the control socket).
+#[tauri::command]
+fn session_meta(id: String, label: String, state: State<AppState>) {
+    state.meta.lock().unwrap().insert(id, label);
 }
 
 fn sanitize(name: &str) -> String {
@@ -372,13 +383,22 @@ fn vault_delete(id: String, vault: State<Mutex<Vault>>) -> Result<(), String> {
 fn main() {
     tauri::Builder::default()
         .manage(AppState {
-            sessions: Mutex::new(HashMap::new()),
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+            meta: Arc::new(Mutex::new(HashMap::new())),
         })
         .setup(|app| {
             // The vault's file paths live in the app config dir, only known at
             // runtime — so it's managed here rather than at build time.
             let dir = app.path().app_config_dir()?;
-            app.manage(Mutex::new(Vault::new(dir)));
+            std::fs::create_dir_all(&dir).ok();
+            app.manage(Mutex::new(Vault::new(dir.clone())));
+
+            // Control socket so the Claude Code MCP bridge can drive sessions.
+            let st = app.state::<AppState>();
+            let sock = std::env::var("FERRULE_SOCK")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| dir.join("control.sock"));
+            control::start(sock, st.sessions.clone(), st.meta.clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -389,6 +409,7 @@ fn main() {
             pty_write,
             pty_resize,
             session_close,
+            session_meta,
             log_start,
             log_stop,
             cast_start,

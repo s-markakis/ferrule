@@ -7,8 +7,8 @@
 //! Tauri commands.
 
 use crate::transport::{
-    emit_closed, emit_data, new_cast_sink, new_log_sink, open_cast, open_log, write_cast,
-    write_log, CastSink, LogSink, Transport,
+    emit_closed, emit_data, new_cast_sink, new_log_sink, new_ring_sink, open_cast, open_log,
+    push_ring, ring_snapshot, write_cast, write_log, CastSink, LogSink, RingSink, Transport,
 };
 use anyhow::Result;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
@@ -25,6 +25,7 @@ pub struct PtySession {
     child: Mutex<Box<dyn Child + Send + Sync>>,
     log: LogSink,
     cast: CastSink,
+    ring: RingSink,
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -68,6 +69,8 @@ impl PtySession {
         let log_reader = log.clone();
         let cast = new_cast_sink();
         let cast_reader = cast.clone();
+        let ring = new_ring_sink();
+        let ring_reader = ring.clone();
 
         thread::spawn(move || {
             let mut armed = secret.is_some();
@@ -85,6 +88,7 @@ impl PtySession {
                         emit_data(&app, &id, chunk.to_vec());
                         write_log(&log_reader, chunk);
                         write_cast(&cast_reader, chunk);
+                        push_ring(&ring_reader, chunk);
 
                         // Match the prompt's trailing colon to avoid firing on a
                         // pre-auth banner that merely contains the word.
@@ -109,6 +113,7 @@ impl PtySession {
             child: Mutex::new(child),
             log,
             cast,
+            ring,
         })
     }
 }
@@ -137,6 +142,10 @@ impl Transport for PtySession {
 
     fn set_cast(&self, path: Option<&str>, cols: u16, rows: u16) -> Result<()> {
         open_cast(&self.cast, path, cols, rows)
+    }
+
+    fn recent(&self) -> Vec<u8> {
+        ring_snapshot(&self.ring)
     }
 }
 

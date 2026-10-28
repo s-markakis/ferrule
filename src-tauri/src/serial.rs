@@ -7,8 +7,8 @@
 //! replaced session doesn't leave a thread blocked on a vanished device.
 
 use crate::transport::{
-    emit_closed, emit_data, new_cast_sink, new_log_sink, open_cast, open_log, write_cast,
-    write_log, CastSink, LogSink, Transport,
+    emit_closed, emit_data, new_cast_sink, new_log_sink, new_ring_sink, open_cast, open_log,
+    push_ring, ring_snapshot, write_cast, write_log, CastSink, LogSink, RingSink, Transport,
 };
 use anyhow::Result;
 use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
@@ -23,6 +23,7 @@ pub struct SerialSession {
     stop: Arc<AtomicBool>,
     log: LogSink,
     cast: CastSink,
+    ring: RingSink,
 }
 
 impl SerialSession {
@@ -74,6 +75,8 @@ impl SerialSession {
         let log_reader = log.clone();
         let cast = new_cast_sink();
         let cast_reader = cast.clone();
+        let ring = new_ring_sink();
+        let ring_reader = ring.clone();
 
         thread::spawn(move || {
             let mut buf = [0u8; 4096];
@@ -85,6 +88,7 @@ impl SerialSession {
                         emit_data(&app, &id, chunk.to_vec());
                         write_log(&log_reader, chunk);
                         write_cast(&cast_reader, chunk);
+                        push_ring(&ring_reader, chunk);
                     }
                     // No byte within the timeout window — normal for an idle line.
                     Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
@@ -102,6 +106,7 @@ impl SerialSession {
             stop,
             log,
             cast,
+            ring,
         })
     }
 }
@@ -125,6 +130,10 @@ impl Transport for SerialSession {
 
     fn set_cast(&self, path: Option<&str>, cols: u16, rows: u16) -> Result<()> {
         open_cast(&self.cast, path, cols, rows)
+    }
+
+    fn recent(&self) -> Vec<u8> {
+        ring_snapshot(&self.ring)
     }
 }
 

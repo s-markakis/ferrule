@@ -154,6 +154,25 @@ goes back to the terminal through the paste-guard with one click.
 **Next:** answer `awaiting_input` confirmations (`send_raw`) from the console
 pane; snapshot / config-diff.
 
+## Give Claude Code access to the sessions
+
+The reverse direction: expose ferrule's own live tabs so **Claude Code** can see
+and drive them. ferrule's backend serves a 0600 Unix **control socket**
+(`$FERRULE_SOCK`, else `<app config dir>/control.sock`) with the same
+line-delimited-JSON framing (`ping`/`sessions`/`read`/`send`). `mcp/ferrule_mcp.py`
+is a stdio MCP server (FastMCP, needs the `mcp` package) that relays it as three
+tools: `list_sessions`, `read_session` (recent output, ANSI stripped by default),
+`send_keys`.
+
+```sh
+claude mcp add ferrule -- python3 /Volumes/PandorasBox/code/tools/ferrule/mcp/ferrule_mcp.py
+```
+
+ferrule must be running (it creates the socket on launch). Claude Code can then
+list your open sessions, read a terminal, and type commands into it — a shared
+terminal between you and the assistant. Authorized use only: this drives live
+device sessions.
+
 ### macOS serial gotcha
 
 Use the `/dev/cu.*` device for outgoing connections, not `/dev/tty.*` (the latter

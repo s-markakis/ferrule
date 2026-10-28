@@ -407,3 +407,16 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("error while running ferrule");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::sanitize;
+
+    #[test]
+    fn sanitize_keeps_safe_chars_only() {
+        assert_eq!(sanitize("admin@10.0.0.1:22"), "admin_10.0.0.1_22");
+        assert_eq!(sanitize("a/b c"), "a_b_c");
+        assert_eq!(sanitize("keep-._OK"), "keep-._OK");
+        assert_eq!(sanitize(""), "session");
+    }
+}

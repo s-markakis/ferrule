@@ -5,7 +5,7 @@ import { SessionManager } from "./manager";
 import type { PasteRequest } from "./manager";
 import type { Session } from "./session";
 import type { SavedSession } from "./types";
-import { savedToSpec, specToSaved, sshKey } from "./types";
+import { savedToSpec, specToSaved, sshKey, parseTarget } from "./types";
 import { toggleHighlight } from "./highlight";
 import { deviceLabel, isNetworkDevice } from "./detect";
 import { initSftp, openSftp } from "./sftp";
@@ -108,26 +108,6 @@ listen<{ id: string }>("pty://exit", (e) => mgr.markClosed(e.payload.id));
 window.addEventListener("resize", () => mgr.fitActive());
 
 // --- connect bar -> new tabs ---------------------------------------------
-
-function parseTarget(raw: string): { host: string; user?: string; port?: number } {
-  let s = raw.trim();
-  let user: string | undefined;
-  const at = s.lastIndexOf("@");
-  if (at >= 0) {
-    user = s.slice(0, at);
-    s = s.slice(at + 1);
-  }
-  let port: number | undefined;
-  const colon = s.lastIndexOf(":");
-  if (colon >= 0) {
-    const p = Number(s.slice(colon + 1));
-    if (Number.isInteger(p) && p > 0 && p < 65536) {
-      port = p;
-      s = s.slice(0, colon);
-    }
-  }
-  return { host: s, user, port };
-}
 
 function connectSsh() {
   const { host, user, port } = parseTarget(targetEl.value);

@@ -47,6 +47,19 @@ Release bundle:
 npm run tauri build    # produces target/release/bundle/macos/ferrule.app
 ```
 
+## Tests
+
+```sh
+./run-tests.sh      # tsc + vitest + cargo test, one GREEN/FAIL line
+npm test            # vitest only
+```
+
+Rust (`cargo test`) covers the pure backend logic: SFTP `ls -l` parsing,
+filename sanitisation, and the sessions/snippets TOML round-trips. The
+frontend (`vitest`) covers the pure modules: prompt detection, keyword
+highlighting, and the type/target/newline helpers. DOM/Tauri/xterm-bound code
+(manager, session, transports) is exercised by running the app, not unit-tested.
+
 ### exFAT note
 
 If this repo lives on an exFAT volume (e.g. PandorasBox), the Rust `target/` is

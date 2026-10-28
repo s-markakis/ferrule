@@ -132,3 +132,41 @@ pub fn put(host: &str, port: Option<u16>, user: Option<&str>, legacy: bool, loca
     )?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_ls_long_format() {
+        let out = "drwxr-xr-x    2 user group     4096 Jan  1 12:00 configs\n\
+                   -rw-r--r--    1 user group     1234 Jan  1 12:00 startup.cfg\n\
+                   lrwxr-xr-x    1 user group       10 Jan  1 12:00 link -> /etc/target\n\
+                   -rw-r--r--    1 user group      100 Jan  1 12:00 a file.txt\n\
+                   total 8\n";
+        let e = parse_ls(out);
+        assert_eq!(e.len(), 4, "4 real entries, noise skipped");
+        // dirs sort first
+        assert!(e[0].is_dir && e[0].name == "configs");
+        let startup = e.iter().find(|x| x.name == "startup.cfg").unwrap();
+        assert_eq!(startup.size, 1234);
+        assert!(!startup.is_dir);
+        // symlink target stripped, name kept
+        assert!(e.iter().any(|x| x.name == "link"));
+        // filename with a space preserved
+        assert!(e.iter().any(|x| x.name == "a file.txt"));
+    }
+
+    #[test]
+    fn skips_dotdirs_and_command_echo() {
+        let out = "drwxr-xr-x 2 u g 4096 Jan 1 00:00 .\n\
+                   drwxr-xr-x 2 u g 4096 Jan 1 00:00 ..\n\
+                   sftp> ls -l\n";
+        assert_eq!(parse_ls(out).len(), 0);
+    }
+
+    #[test]
+    fn q_strips_quoting_breakers() {
+        assert_eq!(q("a\"b\nc"), "abc");
+    }
+}

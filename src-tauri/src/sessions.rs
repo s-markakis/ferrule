@@ -62,3 +62,40 @@ pub fn save(path: &Path, sessions: &[SavedSession]) -> Result<()> {
     std::fs::write(path, toml::to_string_pretty(&store)?)?;
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roundtrips_through_toml() {
+        let dir = std::env::temp_dir().join(format!("ferrule-sess-{}", std::process::id()));
+        let path = dir.join("sessions.toml");
+        let items = vec![
+            SavedSession {
+                name: "core".into(), folder: Some("villa".into()), kind: "ssh".into(),
+                host: Some("10.0.0.1".into()), user: Some("admin".into()), port: Some(22),
+                legacy: true, autolog: true, ..Default::default()
+            },
+            SavedSession {
+                name: "con".into(), kind: "serial".into(),
+                path: Some("/dev/cu.usb".into()), baud: Some(9600), ..Default::default()
+            },
+        ];
+        save(&path, &items).unwrap();
+        let back = load(&path).unwrap();
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0].folder.as_deref(), Some("villa"));
+        assert!(back[0].legacy && back[0].autolog);
+        assert_eq!(back[1].baud, Some(9600));
+        assert!(!back[1].legacy && !back[1].autolog && back[1].folder.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_file_loads_empty() {
+        let p = std::env::temp_dir().join("ferrule-sess-absent-zzz.toml");
+        let _ = std::fs::remove_file(&p);
+        assert!(load(&p).unwrap().is_empty());
+    }
+}

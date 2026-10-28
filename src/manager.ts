@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Session } from "./session";
 import type { Spec } from "./types";
-import { sshKey } from "./types";
+import { sshKey, toCr } from "./types";
 import type { Device } from "./detect";
 import { deviceShort } from "./detect";
 
@@ -116,9 +116,9 @@ export class SessionManager {
   // for confirmation — the riskiest case being a config block fanned out to a
   // broadcast group of live routers.
   private paste(id: string, text: string) {
-    // A terminal sends CR for Enter; we bypass xterm's own paste normalization,
-    // so convert or the device sees no line breaks and nothing executes.
-    const payload = text.replace(/\r?\n/g, "\r");
+    // We bypass xterm's own paste normalization, so convert newlines to CR or
+    // the device sees no line breaks and nothing executes.
+    const payload = toCr(text);
     // Single-line (or guard off) goes straight through; a multi-line paste is
     // held for confirmation — worst case a config block fanned to live routers.
     if (!this.guard || !text.includes("\n")) {

@@ -51,6 +51,33 @@ export function specToSaved(spec: Spec, name: string, folder?: string): SavedSes
   return s;
 }
 
+// Parse a connect-bar target "user@host:port"; user and port are optional.
+export function parseTarget(raw: string): { host: string; user?: string; port?: number } {
+  let s = raw.trim();
+  let user: string | undefined;
+  const at = s.lastIndexOf("@");
+  if (at >= 0) {
+    user = s.slice(0, at);
+    s = s.slice(at + 1);
+  }
+  let port: number | undefined;
+  const colon = s.lastIndexOf(":");
+  if (colon >= 0) {
+    const p = Number(s.slice(colon + 1));
+    if (Number.isInteger(p) && p > 0 && p < 65536) {
+      port = p;
+      s = s.slice(0, colon);
+    }
+  }
+  return { host: s, user, port };
+}
+
+// A terminal sends CR for Enter; convert newlines before sending pasted or
+// scripted text so each line executes on the device.
+export function toCr(text: string): string {
+  return text.replace(/\r?\n/g, "\r");
+}
+
 export function savedToSpec(s: SavedSession): Spec {
   if (s.kind === "ssh") {
     return { kind: "ssh", host: s.host ?? "", user: s.user, port: s.port, legacy: !!s.legacy };

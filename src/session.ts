@@ -16,7 +16,9 @@ export class Session {
   private readonly fit: FitAddon;
   closed = false;
 
-  constructor(id: string, spec: Spec) {
+  // `onInput` lets the manager fan a tab's keystrokes out to a broadcast group
+  // instead of writing only to this session. Resize stays per-tab (not cast).
+  constructor(id: string, spec: Spec, onInput: (data: string) => void) {
     this.id = id;
     this.spec = spec;
     this.title = specTitle(spec);
@@ -39,8 +41,9 @@ export class Session {
       // No WebGL — xterm falls back to the canvas renderer.
     }
 
-    // Input and size changes are tagged with this tab's id on the way out.
-    this.term.onData((data) => void invoke("pty_write", { id: this.id, data }));
+    // Keystrokes go through the manager (which may broadcast them); size
+    // changes are tagged with this tab's id and sent straight through.
+    this.term.onData((data) => onInput(data));
     this.term.onResize(({ rows, cols }) =>
       void invoke("pty_resize", { id: this.id, rows, cols })
     );

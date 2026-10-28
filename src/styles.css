@@ -305,12 +305,38 @@ body {
 
 /* ---- tab strip ---- */
 
+#tabstrip {
+  display: flex;
+  align-items: stretch;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+#cast {
+  flex-shrink: 0;
+  margin: 4px 4px 0 6px;
+  background: var(--bg);
+  color: var(--muted);
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  padding: 5px 9px;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#cast:hover {
+  border-color: var(--accent);
+}
+#cast.active {
+  color: #f7768e;
+  border-color: #f7768e;
+}
+
 #tabs {
   display: flex;
   gap: 2px;
   padding: 4px 6px 0;
-  background: var(--panel);
-  border-bottom: 1px solid var(--line);
+  flex: 1;
   overflow-x: auto;
 }
 
@@ -340,6 +366,23 @@ body {
   opacity: 0.6;
 }
 
+.tab.member {
+  border-color: #f7768e;
+}
+
+.tab-cast {
+  background: none;
+  border: none;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  line-height: 1;
+}
+.tab-cast.on {
+  color: #f7768e;
+}
+
 .tab-label {
   max-width: 180px;
   overflow: hidden;
@@ -364,6 +407,11 @@ body {
   position: relative;
   flex: 1;
   min-height: 0;
+}
+
+/* a clear reminder that keystrokes are going to many tabs at once */
+#terms.casting {
+  box-shadow: inset 0 0 0 2px #f7768e;
 }
 
 .term {

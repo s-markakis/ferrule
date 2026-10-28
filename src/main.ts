@@ -273,6 +273,12 @@ document.getElementById("rescan")!.addEventListener("click", () => void rescanPo
 document.getElementById("save")!.addEventListener("click", saveActive);
 vaultBtn.addEventListener("click", () => void vaultButton());
 credSetBtn.addEventListener("click", () => void setCred());
+const castBtn = document.getElementById("cast") as HTMLButtonElement;
+castBtn.addEventListener("click", () => {
+  const on = mgr.toggleBroadcast();
+  castBtn.classList.toggle("active", on);
+  status(on ? "broadcast ON — typing goes to selected tabs" : "broadcast off");
+});
 targetEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") connectSsh();
 });

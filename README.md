@@ -15,9 +15,11 @@ shell and SSH run as a command under a PTY (SSH = the **system `ssh` binary**, s
 ferrule inherits everything OpenSSH does — legacy kex/ciphers, `known_hosts`,
 keys, ssh-agent, `ProxyJump`, `ssh_config` — for almost no code); serial is a
 direct port stream. The backend keeps an id-keyed map of live sessions and tags
-output events with the tab id, so the UI runs **many concurrent tabs**. A
-sidebar holds a **persisted session tree** (click to open; ★ to save the active
-tab; grouped by folder). A connect bar drives all three transports.
+output events with the tab id, so the UI runs **many concurrent tabs**, with
+**broadcast input** (type once → every selected tab). A sidebar holds a
+**persisted session tree** (click to open; ★ to save the active tab; grouped by
+folder) and the **qsafe credential vault**. A connect bar drives all three
+transports.
 
 ## Stack
 
@@ -65,7 +67,8 @@ fine, just slower. Edit the `target-dir` path for your checkout.
 5. ✅ Credential vault — **qsafe-backed** (dedicated PQ keypair in the config
    dir); unlock once per app session, secrets held in memory only; auto-login by
    injecting the stored password at ssh's prompt via the PTY
-6. Broadcast input — type once, send to many selected sessions
+6. ✅ Broadcast input — a `cast` toggle; per-tab membership dots; typing in a
+   member tab fans out to the whole group (red inset border while active)
 7. Per-session logging + keyword highlighting
 8. Device awareness — prompt detection, paste-guard, safe-mode banner
 9. SFTP panel + optional MCP bridge to `netssh` / `golem`

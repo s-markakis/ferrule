@@ -16,6 +16,8 @@ function newId(): string {
 export class SessionManager {
   private sessions = new Map<string, Session>();
   private activeId: string | null = null;
+  private broadcasting = false;
+  private group = new Set<string>(); // tabs selected for broadcast
 
   constructor(
     private readonly termsEl: HTMLElement,
@@ -25,6 +27,36 @@ export class SessionManager {
 
   get active(): Session | null {
     return this.activeId ? this.sessions.get(this.activeId) ?? null : null;
+  }
+
+  // Keystrokes from a tab: fan out to the whole group when broadcasting and the
+  // typing tab is a member; otherwise just that tab.
+  private handleInput(fromId: string, data: string) {
+    if (this.broadcasting && this.group.has(fromId)) {
+      for (const tid of this.group) {
+        if (this.sessions.has(tid)) void invoke("pty_write", { id: tid, data });
+      }
+    } else {
+      void invoke("pty_write", { id: fromId, data });
+    }
+  }
+
+  toggleBroadcast(): boolean {
+    this.broadcasting = !this.broadcasting;
+    // Turning it on with nothing selected would be a silent no-op; seed the
+    // group with the active tab so at least typing lands somewhere visible.
+    if (this.broadcasting && this.group.size === 0 && this.activeId) {
+      this.group.add(this.activeId);
+    }
+    this.termsEl.classList.toggle("casting", this.broadcasting);
+    this.renderTabs();
+    return this.broadcasting;
+  }
+
+  private toggleMember(id: string) {
+    if (this.group.has(id)) this.group.delete(id);
+    else this.group.add(id);
+    this.renderTabs();
   }
 
   route(id: string, data: Uint8Array) {
@@ -38,7 +70,7 @@ export class SessionManager {
 
   async open(spec: Spec) {
     const id = newId();
-    const s = new Session(id, spec);
+    const s = new Session(id, spec, (data) => this.handleInput(id, data));
     this.sessions.set(id, s);
     this.termsEl.appendChild(s.el);
     this.activate(id); // display it so fit() measures the real size
@@ -92,6 +124,7 @@ export class SessionManager {
     }
     s.dispose();
     this.sessions.delete(id);
+    this.group.delete(id);
 
     if (this.activeId === id) {
       const next = [...this.sessions.keys()].pop() ?? null;
@@ -114,9 +147,26 @@ export class SessionManager {
   private renderTabs() {
     this.tabsEl.innerHTML = "";
     for (const [id, s] of this.sessions) {
+      const member = this.group.has(id);
       const tab = document.createElement("div");
       tab.className =
-        "tab" + (id === this.activeId ? " active" : "") + (s.closed ? " closed" : "");
+        "tab" +
+        (id === this.activeId ? " active" : "") +
+        (s.closed ? " closed" : "") +
+        (this.broadcasting && member ? " member" : "");
+
+      // Broadcast-membership dot — shown only while broadcasting.
+      if (this.broadcasting) {
+        const dot = document.createElement("button");
+        dot.className = "tab-cast" + (member ? " on" : "");
+        dot.textContent = member ? "◉" : "◯";
+        dot.title = "toggle broadcast membership";
+        dot.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.toggleMember(id);
+        });
+        tab.appendChild(dot);
+      }
 
       const label = document.createElement("span");
       label.className = "tab-label";

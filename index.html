@@ -28,6 +28,7 @@
         </div>
         <div id="tree"></div>
       </aside>
+      <div id="sidebarResize" title="drag to resize · ⌘B to collapse"></div>
 
       <main id="main">
         <div id="bar">
@@ -49,7 +50,6 @@
           <input id="baud" type="text" inputmode="numeric" value="9600" title="baud rate" />
           <button id="serial">serial</button>
           <button id="rescan" title="rescan serial ports">⟳</button>
-          <span id="status"></span>
         </div>
         <div id="tabstrip">
           <button id="cast" title="broadcast typing to the selected tabs">⇉ cast</button>
@@ -74,6 +74,10 @@
           <button id="searchClose" title="close">✕</button>
         </div>
         <div id="terms"></div>
+        <div id="statusbar">
+          <span id="sbMsg"></span>
+          <span id="sbInfo"></span>
+        </div>
       </main>
     </div>
 

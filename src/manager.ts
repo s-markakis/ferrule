@@ -44,6 +44,32 @@ export class SessionManager {
     return this.activeId ? this.sessions.get(this.activeId) ?? null : null;
   }
 
+  get count(): number {
+    return this.sessions.size;
+  }
+
+  get isBroadcasting(): boolean {
+    return this.broadcasting;
+  }
+
+  // Tab list for the command palette / index switching.
+  list(): { id: string; title: string; active: boolean }[] {
+    return [...this.sessions.values()].map((s) => ({
+      id: s.id,
+      title: s.title,
+      active: s.id === this.activeId,
+    }));
+  }
+
+  activateIndex(i: number) {
+    const id = [...this.sessions.keys()][i];
+    if (id) this.activate(id);
+  }
+
+  closeActive() {
+    if (this.activeId) void this.close(this.activeId);
+  }
+
   // Keystrokes from a tab: fan out to the whole group when broadcasting and the
   // typing tab is a member; otherwise just that tab.
   private handleInput(fromId: string, data: string) {

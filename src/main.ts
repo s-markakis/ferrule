@@ -22,7 +22,7 @@ setTheme(initialDark());
 
 const termsEl = document.getElementById("terms")!;
 const tabsEl = document.getElementById("tabs")!;
-const statusEl = document.getElementById("status") as HTMLSpanElement;
+const statusEl = document.getElementById("sbMsg") as HTMLSpanElement;
 const targetEl = document.getElementById("target") as HTMLInputElement;
 const legacyEl = document.getElementById("legacy") as HTMLInputElement;
 const portEl = document.getElementById("serialPort") as HTMLSelectElement;
@@ -96,6 +96,7 @@ const mgr = new SessionManager(
     document.getElementById("log")?.classList.toggle("active", !!s && mgr.isLogging(s.id));
     document.getElementById("rec")?.classList.toggle("active", !!s && mgr.isRecording(s.id));
     updateBanner(s);
+    updateInfo();
     void getCurrentWindow().setTitle(s ? `ferrule — ${s.title}` : "ferrule");
   },
   requestPaste
@@ -354,6 +355,7 @@ castBtn.addEventListener("click", () => {
   castBtn.classList.toggle("active", on);
   castInputBar.classList.toggle("hidden", !on);
   if (on) castInput.focus();
+  updateInfo();
   status(on ? "broadcast ON — typing goes to selected tabs" : "broadcast off");
 });
 castInput.addEventListener("keydown", (e) => {
@@ -455,7 +457,66 @@ document.addEventListener("keydown", (e) => {
   } else if (e.key === "0") {
     e.preventDefault();
     mgr.setFontSize(setGlobalFontSize(13));
+  } else if (e.key === "t") {
+    e.preventDefault();
+    openLocal();
+  } else if (e.key === "w") {
+    e.preventDefault();
+    mgr.closeActive();
+    updateInfo();
+  } else if (e.key === "b") {
+    e.preventDefault();
+    toggleSidebar();
+  } else if (e.key >= "1" && e.key <= "9") {
+    e.preventDefault();
+    mgr.activateIndex(Number(e.key) - 1);
   }
+});
+
+// --- status bar info + sidebar collapse/resize ---
+
+function updateInfo() {
+  const s = mgr.active;
+  const parts = [`${mgr.count} tab${mgr.count === 1 ? "" : "s"}`];
+  if (s && s.device !== "unknown") parts.push(s.device);
+  if (mgr.isBroadcasting) parts.push("cast ON");
+  (document.getElementById("sbInfo") as HTMLElement).textContent = parts.join("  ·  ");
+}
+
+const appEl = document.getElementById("app")!;
+const sidebarEl = document.getElementById("sidebar") as HTMLElement;
+function toggleSidebar() {
+  appEl.classList.toggle("sidebar-collapsed");
+  mgr.fitActive();
+}
+
+try {
+  const w = localStorage.getItem("ferrule-sidebar-w");
+  if (w) sidebarEl.style.width = `${w}px`;
+} catch {
+  /* ignore */
+}
+
+let dragging = false;
+document.getElementById("sidebarResize")!.addEventListener("mousedown", (e) => {
+  dragging = true;
+  e.preventDefault();
+  document.body.style.cursor = "col-resize";
+});
+window.addEventListener("mousemove", (e) => {
+  if (!dragging) return;
+  sidebarEl.style.width = `${Math.max(150, Math.min(360, e.clientX))}px`;
+});
+window.addEventListener("mouseup", () => {
+  if (!dragging) return;
+  dragging = false;
+  document.body.style.cursor = "";
+  try {
+    localStorage.setItem("ferrule-sidebar-w", String(parseInt(sidebarEl.style.width, 10)));
+  } catch {
+    /* ignore */
+  }
+  mgr.fitActive();
 });
 targetEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") connectSsh();

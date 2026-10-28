@@ -90,8 +90,8 @@ fine, just slower. Edit the `target-dir` path for your checkout.
    that holds a multi-line paste for confirmation (showing line count, target
    count when broadcasting, and device), on by default
 9. ✅ SFTP panel (list/navigate/download/upload via the system `sftp`, key/agent
-   auth; drag-&-drop upload) · ◻ MCP bridge to `netssh`/`golem` — designed below,
-   deferred until wired against netssh's live MCP interface
+   auth; drag-&-drop upload) · ◧ netssh/golem bridge — increment 1 (shared-session
+   console pane) built; golem copilot next (see below)
 
 ### Beyond the roadmap
 
@@ -128,26 +128,24 @@ current remote directory. It shells out to the system `sftp` in batch mode with
 password-only host rather than hanging. Unknown host keys are TOFU-added
 (`accept-new`); a *changed* key is still refused.
 
-## Interop with netssh / golem (MCP bridge — designed, not yet built)
+## netssh / golem bridge
 
-ferrule is the human front-end; [`netssh`] is the AI-drivable SSH broker + MCP
-server, and `golem` is the local agent. They already share two things, so a
-session you keep in one is usable from the other:
+ferrule is the human front-end; [`netssh`] is the AI-drivable SSH broker whose
+background daemon holds live device sessions, and `golem` is the local agent
+that drives them through netssh's MCP server. ferrule's backend speaks the
+**same 0600 Unix-socket, line-delimited-JSON protocol** the daemon uses, so a
+session is shared: what golem opens and drives, you can watch and drive here,
+and vice versa.
 
-- the **qsafe vault** (same keypair/identity can protect both stores), and
-- **session definitions** (ferrule's `sessions.toml` is plain, secret-free data).
+**Built (increment 1):** a **netssh console pane** (`netssh` toolbar button) —
+lists the daemon's live sessions (`sessions`), and runs a command against the
+selected one (`run`), showing cleaned output. It's command-oriented (not a raw
+PTY), so it's a console, not an xterm tab. Socket path: `$NETSSH_SOCK`, else
+`$XDG_STATE_HOME/netssh/d.sock`, else `~/.local/state/netssh/d.sock`.
 
-The remaining bridge is a small control surface so the agent and the terminal
-can meet on the *same* live session:
-
-- **ferrule → netssh:** hand an open tab's target to netssh so golem can drive
-  it programmatically while you watch.
-- **netssh → ferrule:** subscribe to netssh's session events and mirror them
-  into a ferrule tab (read-only or shared-input).
-
-This needs netssh's actual MCP method/stream shape to wire correctly, so it's
-intentionally left for a focused pass against that interface rather than guessed
-at here.
+**Next:** answer `awaiting_input` confirmations (`send_raw`) from the pane;
+snapshot/config-diff; and the golem *copilot* direction (explain/suggest/
+generate-config against the active session's device context).
 
 ### macOS serial gotcha
 

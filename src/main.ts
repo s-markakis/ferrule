@@ -10,6 +10,7 @@ import { toggleHighlight } from "./highlight";
 import { deviceLabel, isNetworkDevice } from "./detect";
 import { initSftp, openSftp } from "./sftp";
 import { initSnippets, openSnippets } from "./snippets";
+import { initBridge, openBridge } from "./bridge";
 import { initialDark, setTheme } from "./theme";
 import { currentFontSize, setGlobalFontSize } from "./session";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -401,6 +402,8 @@ sftpBtn.addEventListener("click", () => {
 });
 const snipBtn = document.getElementById("snip") as HTMLButtonElement;
 snipBtn.addEventListener("click", openSnippets);
+const netsshBtn = document.getElementById("netssh") as HTMLButtonElement;
+netsshBtn.addEventListener("click", openBridge);
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !pasteModal.classList.contains("hidden")) closePaste();
 });
@@ -470,6 +473,7 @@ initSnippets(
   (text) => mgr.sendToActive(text),
   () => mgr.active?.device ?? "unknown"
 );
+initBridge();
 void rescanPorts();
 void loadTree();
 void refreshVault();

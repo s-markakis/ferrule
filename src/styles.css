@@ -922,3 +922,83 @@ body {
 #castInput:focus {
   outline: none;
 }
+
+/* ---- netssh broker console ---- */
+.bridge-box {
+  width: min(720px, 94vw);
+  height: 72vh;
+}
+.bridge-body {
+  flex: 1;
+  display: flex;
+  gap: 8px;
+  min-height: 0;
+}
+.bridge-sessions {
+  width: 230px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.bridge-row {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bridge-row:hover {
+  background: var(--hover);
+}
+.bridge-row.sel {
+  border-left: 2px solid var(--accent);
+  color: var(--accent);
+}
+.bridge-row.dead {
+  opacity: 0.5;
+  text-decoration: line-through;
+}
+.bridge-out {
+  flex: 1;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--fg);
+}
+.bridge-body + .snip-add #bridgeCmd {
+  flex: 1;
+}
+#bridgeCmd {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font: inherit;
+}
+#bridgeCmd:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+#bridgeRun {
+  background: var(--line);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  padding: 5px 12px;
+  font: inherit;
+  cursor: pointer;
+}
+#bridgeRun:hover {
+  border-color: var(--accent);
+}

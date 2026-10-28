@@ -59,6 +59,7 @@
           <button id="hl" title="highlight keywords (errors, warnings, up/ok)">hl</button>
           <button id="sftp" title="SFTP file browser for the active SSH tab (key/agent auth)">sftp</button>
           <button id="snip" title="command snippets for the active tab's device">snip</button>
+          <button id="netssh" title="netssh broker console — sessions shared with the AI agent (golem)">netssh</button>
           <div id="tabs"></div>
         </div>
         <div id="castInputBar" class="castbar hidden">
@@ -90,6 +91,25 @@
           <button id="sftpUpload">upload →</button>
         </div>
         <div id="sftpStatus" class="sftp-status"></div>
+      </div>
+    </div>
+
+    <div id="bridgeModal" class="modal hidden">
+      <div class="modal-box bridge-box">
+        <div class="snip-head">
+          <span class="modal-title">netssh broker</span>
+          <button id="bridgeRefresh" title="refresh sessions">⟳</button>
+          <button id="bridgeClose" title="close">✕</button>
+        </div>
+        <div class="bridge-body">
+          <div id="bridgeSessions" class="bridge-sessions"></div>
+          <pre id="bridgeOut" class="bridge-out"></pre>
+        </div>
+        <div class="snip-add">
+          <input id="bridgeCmd" type="text" spellcheck="false" placeholder="command → selected session (shared with golem)" />
+          <button id="bridgeRun">run</button>
+        </div>
+        <div id="bridgeStatus" class="sftp-status"></div>
       </div>
     </div>
 

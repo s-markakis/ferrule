@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use zeroize::Zeroizing;
 
 fn qsafe_path() -> String {
     for p in ["/opt/homebrew/bin/qsafe", "/usr/local/bin/qsafe", "/usr/bin/qsafe"] {
@@ -56,7 +57,8 @@ pub struct Vault {
     key_path: PathBuf,
     pub_path: PathBuf,
     vault_path: PathBuf,
-    creds: HashMap<String, String>,
+    // Secret values are Zeroizing so they're wiped from memory on lock/drop.
+    creds: HashMap<String, Zeroizing<String>>,
     unlocked: bool,
 }
 
@@ -93,9 +95,10 @@ impl Vault {
             std::fs::create_dir_all(dir)?;
         }
         let key = self.key_path.to_string_lossy().into_owned();
+        let input = Zeroizing::new(format!("{passphrase}\n").into_bytes());
         run_qsafe(
             &["keygen", "--key-file", &key, "--passphrase-file", "/dev/stdin"],
-            format!("{passphrase}\n").as_bytes(),
+            &input,
         )
         .context("keygen failed")?;
 
@@ -114,7 +117,8 @@ impl Vault {
         if self.vault_path.exists() {
             let key = self.key_path.to_string_lossy().into_owned();
             let vault = self.vault_path.to_string_lossy().into_owned();
-            let plaintext = run_qsafe(
+            let input = Zeroizing::new(format!("{passphrase}\n").into_bytes());
+            let plaintext = Zeroizing::new(run_qsafe(
                 &[
                     "decrypt",
                     "--key-file",
@@ -124,9 +128,11 @@ impl Vault {
                     &vault,
                     "-",
                 ],
-                format!("{passphrase}\n").as_bytes(),
-            )?;
-            self.creds = serde_json::from_slice(&plaintext).unwrap_or_default();
+                &input,
+            )?);
+            let plain: HashMap<String, String> =
+                serde_json::from_slice(&plaintext).unwrap_or_default();
+            self.creds = plain.into_iter().map(|(k, v)| (k, Zeroizing::new(v))).collect();
         } else {
             self.creds.clear();
         }
@@ -143,7 +149,7 @@ impl Vault {
         if !self.unlocked {
             bail!("vault is locked");
         }
-        self.creds.insert(id, secret);
+        self.creds.insert(id, Zeroizing::new(secret));
         self.persist()
     }
 
@@ -165,7 +171,7 @@ impl Vault {
     /// Internal: fetch a secret for injection. Never exposed as a command.
     pub fn get(&self, id: &str) -> Option<String> {
         if self.unlocked {
-            self.creds.get(id).cloned()
+            self.creds.get(id).map(|z| z.as_str().to_string())
         } else {
             None
         }
@@ -173,7 +179,11 @@ impl Vault {
 
     /// Re-encrypt the in-memory creds to the vault's public key (no passphrase).
     fn persist(&self) -> Result<()> {
-        let json = serde_json::to_vec(&self.creds)?;
+        // Serialize through a plain view (Zeroizing has no Serialize impl), then
+        // wrap the secret-bearing JSON so it's wiped after encryption.
+        let plain: HashMap<&str, &str> =
+            self.creds.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let json = Zeroizing::new(serde_json::to_vec(&plain)?);
         let pubk = self.pub_path.to_string_lossy().into_owned();
         let vault = self.vault_path.to_string_lossy().into_owned();
         run_qsafe(&["encrypt", "-r", &pubk, "--force", "-", &vault], &json)

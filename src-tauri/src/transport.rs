@@ -7,12 +7,46 @@
 
 use anyhow::Result;
 use serde::Serialize;
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::sync::{Arc, Mutex};
 use tauri::{AppHandle, Emitter};
 
 pub trait Transport: Send {
     fn write(&self, bytes: &[u8]) -> Result<()>;
     /// Propagate a terminal size change. Meaningless for serial (no-op there).
     fn resize(&self, rows: u16, cols: u16) -> Result<()>;
+    /// Start (Some path) or stop (None) teeing this session's raw output to a
+    /// file. The log captures the wire bytes, ANSI and all.
+    fn set_log(&self, path: Option<&str>) -> Result<()>;
+}
+
+/// A session's optional log file, shared between the session and its reader
+/// thread so logging can be toggled while the thread is running.
+pub type LogSink = Arc<Mutex<Option<File>>>;
+
+pub fn new_log_sink() -> LogSink {
+    Arc::new(Mutex::new(None))
+}
+
+/// Append a chunk to the log if one is open. Flushes each write so the log
+/// survives a crash and stays current for `tail -f`.
+pub fn write_log(sink: &LogSink, chunk: &[u8]) {
+    if let Ok(mut g) = sink.lock() {
+        if let Some(f) = g.as_mut() {
+            let _ = f.write_all(chunk);
+            let _ = f.flush();
+        }
+    }
+}
+
+pub fn open_log(sink: &LogSink, path: Option<&str>) -> Result<()> {
+    let mut g = sink.lock().unwrap();
+    *g = match path {
+        Some(p) => Some(OpenOptions::new().create(true).append(true).open(p)?),
+        None => None, // dropping the File closes it
+    };
+    Ok(())
 }
 
 #[derive(Clone, Serialize)]

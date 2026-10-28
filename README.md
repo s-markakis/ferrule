@@ -69,7 +69,9 @@ fine, just slower. Edit the `target-dir` path for your checkout.
    injecting the stored password at ssh's prompt via the PTY
 6. ✅ Broadcast input — a `cast` toggle; per-tab membership dots; typing in a
    member tab fans out to the whole group (red inset border while active)
-7. Per-session logging + keyword highlighting
+7. ✅ Per-session logging (backend tee → 0700 logs dir, per-tab ● indicator) +
+   keyword highlighting (opt-in SGR injection: errors red, warnings yellow,
+   up/ok green)
 8. Device awareness — prompt detection, paste-guard, safe-mode banner
 9. SFTP panel + optional MCP bridge to `netssh` / `golem`
 

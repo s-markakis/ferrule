@@ -6,7 +6,9 @@
 //! the webview as `pty://data` events; input and resize come back in through
 //! Tauri commands.
 
-use crate::transport::{emit_closed, emit_data, Transport};
+use crate::transport::{
+    emit_closed, emit_data, new_log_sink, open_log, write_log, LogSink, Transport,
+};
 use anyhow::Result;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
@@ -20,6 +22,7 @@ pub struct PtySession {
     master: Box<dyn MasterPty + Send>,
     writer: SharedWriter,
     child: Mutex<Box<dyn Child + Send + Sync>>,
+    log: LogSink,
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -59,6 +62,8 @@ impl PtySession {
         let mut reader = pair.master.try_clone_reader()?;
         let writer: SharedWriter = Arc::new(Mutex::new(pair.master.take_writer()?));
         let inject_writer = writer.clone();
+        let log = new_log_sink();
+        let log_reader = log.clone();
 
         thread::spawn(move || {
             let mut armed = secret.is_some();
@@ -74,6 +79,7 @@ impl PtySession {
                         // Raw bytes, not a String: a read can split a UTF-8
                         // sequence, and xterm.js decodes the byte stream itself.
                         emit_data(&app, &id, chunk.to_vec());
+                        write_log(&log_reader, chunk);
 
                         if armed && (contains(chunk, b"assword") || contains(chunk, b"assphrase")) {
                             if let Some(pw) = secret.as_deref() {
@@ -94,6 +100,7 @@ impl PtySession {
             master: pair.master,
             writer,
             child: Mutex::new(child),
+            log,
         })
     }
 }
@@ -114,6 +121,10 @@ impl Transport for PtySession {
             pixel_height: 0,
         })?;
         Ok(())
+    }
+
+    fn set_log(&self, path: Option<&str>) -> Result<()> {
+        open_log(&self.log, path)
     }
 }
 

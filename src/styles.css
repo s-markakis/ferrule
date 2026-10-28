@@ -312,9 +312,9 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
-#cast {
+#tabstrip > button {
   flex-shrink: 0;
-  margin: 4px 4px 0 6px;
+  margin: 4px 0 0 4px;
   background: var(--bg);
   color: var(--muted);
   border: 1px solid var(--line2);
@@ -324,12 +324,20 @@ body {
   cursor: pointer;
   white-space: nowrap;
 }
-#cast:hover {
+#tabstrip > button:first-child {
+  margin-left: 6px;
+}
+#tabstrip > button:hover {
   border-color: var(--accent);
 }
-#cast.active {
+#cast.active,
+#log.active {
   color: #f7768e;
   border-color: #f7768e;
+}
+#hl.active {
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 #tabs {
@@ -381,6 +389,12 @@ body {
 }
 .tab-cast.on {
   color: #f7768e;
+}
+
+.tab-rec {
+  color: #f7768e;
+  font-size: 9px;
+  line-height: 1;
 }
 
 .tab-label {

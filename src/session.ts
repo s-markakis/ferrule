@@ -4,6 +4,7 @@ import { WebglAddon } from "@xterm/addon-webgl";
 import { invoke } from "@tauri-apps/api/core";
 import type { Spec } from "./types";
 import { specTitle } from "./types";
+import { highlight, isHighlight } from "./highlight";
 
 // One live tab: its own xterm instance in its own container div. The manager
 // shows exactly one container at a time.
@@ -14,6 +15,9 @@ export class Session {
   readonly term: Terminal;
   readonly el: HTMLDivElement;
   private readonly fit: FitAddon;
+  // Streaming decoder so a multi-byte char split across reads is handled, and
+  // so highlighting (which needs text) can toggle without resetting state.
+  private readonly decoder = new TextDecoder();
   closed = false;
 
   // `onInput` lets the manager fan a tab's keystrokes out to a broadcast group
@@ -50,7 +54,8 @@ export class Session {
   }
 
   write(bytes: Uint8Array) {
-    this.term.write(bytes);
+    const text = this.decoder.decode(bytes, { stream: true });
+    this.term.write(isHighlight() ? highlight(text) : text);
   }
 
   markClosed() {

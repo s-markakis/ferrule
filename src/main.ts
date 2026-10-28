@@ -4,6 +4,7 @@ import "@xterm/xterm/css/xterm.css";
 import { SessionManager } from "./manager";
 import type { SavedSession } from "./types";
 import { savedToSpec, specToSaved, sshKey } from "./types";
+import { toggleHighlight } from "./highlight";
 
 const termsEl = document.getElementById("terms")!;
 const tabsEl = document.getElementById("tabs")!;
@@ -24,7 +25,11 @@ function status(msg: string) {
   statusEl.textContent = msg;
 }
 
-const mgr = new SessionManager(termsEl, tabsEl, (s) => status(s ? s.title : "no session"));
+const mgr = new SessionManager(termsEl, tabsEl, (s) => {
+  status(s ? s.title : "no session");
+  // Keep the log toggle in sync with the newly-active tab.
+  document.getElementById("log")?.classList.toggle("active", !!s && mgr.isLogging(s.id));
+});
 
 // Backend output routed to the tab that owns it.
 listen<{ id: string; data: number[] }>("pty://data", (e) =>
@@ -278,6 +283,18 @@ castBtn.addEventListener("click", () => {
   const on = mgr.toggleBroadcast();
   castBtn.classList.toggle("active", on);
   status(on ? "broadcast ON — typing goes to selected tabs" : "broadcast off");
+});
+const logBtn = document.getElementById("log") as HTMLButtonElement;
+logBtn.addEventListener("click", async () => {
+  const msg = await mgr.toggleLog();
+  logBtn.classList.toggle("active", msg.startsWith("logging →"));
+  status(msg);
+});
+const hlBtn = document.getElementById("hl") as HTMLButtonElement;
+hlBtn.addEventListener("click", () => {
+  const on = toggleHighlight();
+  hlBtn.classList.toggle("active", on);
+  status(on ? "keyword highlighting on" : "keyword highlighting off");
 });
 targetEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") connectSsh();

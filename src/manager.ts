@@ -18,6 +18,7 @@ export class SessionManager {
   private activeId: string | null = null;
   private broadcasting = false;
   private group = new Set<string>(); // tabs selected for broadcast
+  private logging = new Set<string>(); // tabs currently logging
 
   constructor(
     private readonly termsEl: HTMLElement,
@@ -57,6 +58,30 @@ export class SessionManager {
     if (this.group.has(id)) this.group.delete(id);
     else this.group.add(id);
     this.renderTabs();
+  }
+
+  // Start/stop logging the active session; returns a status line for the UI.
+  async toggleLog(): Promise<string> {
+    const s = this.active;
+    if (!s) return "no active session";
+    if (this.logging.has(s.id)) {
+      try {
+        await invoke("log_stop", { id: s.id });
+      } catch {
+        /* session already gone */
+      }
+      this.logging.delete(s.id);
+      this.renderTabs();
+      return "logging stopped";
+    }
+    try {
+      const path = await invoke<string>("log_start", { id: s.id, name: s.title });
+      this.logging.add(s.id);
+      this.renderTabs();
+      return `logging → ${path}`;
+    } catch (e) {
+      return `log error: ${e}`;
+    }
   }
 
   route(id: string, data: Uint8Array) {
@@ -125,6 +150,7 @@ export class SessionManager {
     s.dispose();
     this.sessions.delete(id);
     this.group.delete(id);
+    this.logging.delete(id); // the dropped Transport closes its own log file
 
     if (this.activeId === id) {
       const next = [...this.sessions.keys()].pop() ?? null;
@@ -142,6 +168,10 @@ export class SessionManager {
 
   fitActive() {
     this.active?.fitResize();
+  }
+
+  isLogging(id: string): boolean {
+    return this.logging.has(id);
   }
 
   private renderTabs() {
@@ -166,6 +196,14 @@ export class SessionManager {
           this.toggleMember(id);
         });
         tab.appendChild(dot);
+      }
+
+      if (this.logging.has(id)) {
+        const rec = document.createElement("span");
+        rec.className = "tab-rec";
+        rec.textContent = "●";
+        rec.title = "logging to file";
+        tab.appendChild(rec);
       }
 
       const label = document.createElement("span");

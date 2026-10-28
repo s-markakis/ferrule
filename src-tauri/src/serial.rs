@@ -6,7 +6,9 @@
 //! short read timeout keeps the thread responsive to the stop flag so a
 //! replaced session doesn't leave a thread blocked on a vanished device.
 
-use crate::transport::{emit_closed, emit_data, Transport};
+use crate::transport::{
+    emit_closed, emit_data, new_log_sink, open_log, write_log, LogSink, Transport,
+};
 use anyhow::Result;
 use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
 use std::io::{self, Read, Write};
@@ -18,6 +20,7 @@ use std::time::Duration;
 pub struct SerialSession {
     port: Mutex<Box<dyn SerialPort>>,
     stop: Arc<AtomicBool>,
+    log: LogSink,
 }
 
 impl SerialSession {
@@ -65,13 +68,19 @@ impl SerialSession {
         let mut reader = port.try_clone()?;
         let stop = Arc::new(AtomicBool::new(false));
         let stop_reader = stop.clone();
+        let log = new_log_sink();
+        let log_reader = log.clone();
 
         thread::spawn(move || {
             let mut buf = [0u8; 4096];
             while !stop_reader.load(Ordering::Relaxed) {
                 match reader.read(&mut buf) {
                     Ok(0) => {}
-                    Ok(n) => emit_data(&app, &id, buf[..n].to_vec()),
+                    Ok(n) => {
+                        let chunk = &buf[..n];
+                        emit_data(&app, &id, chunk.to_vec());
+                        write_log(&log_reader, chunk);
+                    }
                     // No byte within the timeout window — normal for an idle line.
                     Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
                     Err(_) => {
@@ -86,6 +95,7 @@ impl SerialSession {
         Ok(Self {
             port: Mutex::new(port),
             stop,
+            log,
         })
     }
 }
@@ -101,6 +111,10 @@ impl Transport for SerialSession {
     fn resize(&self, _rows: u16, _cols: u16) -> Result<()> {
         // A serial line has no window size.
         Ok(())
+    }
+
+    fn set_log(&self, path: Option<&str>) -> Result<()> {
+        open_log(&self.log, path)
     }
 }
 

@@ -18,6 +18,13 @@ export interface SavedSession {
   baud?: number;
 }
 
+// Canonical vault key for an SSH target — the same string whether we're storing
+// a password or looking one up at connect time. Non-SSH specs have no key.
+export function sshKey(spec: Spec): string | null {
+  if (spec.kind !== "ssh") return null;
+  return `${spec.user ?? ""}@${spec.host}:${spec.port ?? 22}`;
+}
+
 export function specTitle(spec: Spec): string {
   switch (spec.kind) {
     case "local":

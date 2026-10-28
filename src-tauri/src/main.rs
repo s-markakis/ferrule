@@ -5,9 +5,11 @@ mod pty;
 mod serial;
 mod sessions;
 mod transport;
+mod vault;
 
 use portable_pty::CommandBuilder;
 use pty::PtySession;
+use serde::Serialize;
 use serial::SerialSession;
 use sessions::SavedSession;
 use std::collections::HashMap;
@@ -15,6 +17,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Manager, State};
 use transport::Transport;
+use vault::Vault;
 
 /// Live sessions, keyed by the tab id the frontend assigns. Removing an entry
 /// drops its `Transport`, whose `Drop` tears down the reader/child.
@@ -62,7 +65,7 @@ fn insert(state: &State<AppState>, id: String, s: Box<dyn Transport>) {
 
 #[tauri::command]
 fn pty_spawn(id: String, rows: u16, cols: u16, app: tauri::AppHandle, state: State<AppState>) -> Result<(), String> {
-    let s = PtySession::spawn(id.clone(), local_shell_cmd(), rows, cols, app).map_err(|e| e.to_string())?;
+    let s = PtySession::spawn(id.clone(), local_shell_cmd(), rows, cols, app, None).map_err(|e| e.to_string())?;
     insert(&state, id, Box::new(s));
     Ok(())
 }
@@ -75,15 +78,23 @@ fn ssh_connect(
     port: Option<u16>,
     user: Option<String>,
     legacy: bool,
+    cred_id: Option<String>,
     rows: u16,
     cols: u16,
     app: tauri::AppHandle,
     state: State<AppState>,
+    vault: State<Mutex<Vault>>,
 ) -> Result<(), String> {
     let host = host.trim().to_string();
     if host.is_empty() {
         return Err("host is required".into());
     }
+
+    // A stored password for this target is injected at the prompt (see pty.rs).
+    // Never leaves the backend; the frontend only ever gets to *set* it.
+    let secret = cred_id
+        .as_deref()
+        .and_then(|cid| vault.lock().unwrap().get(cid));
 
     let mut cmd = CommandBuilder::new(ssh_path());
     if let Some(p) = port {
@@ -105,7 +116,7 @@ fn ssh_connect(
     };
     cmd.arg(target);
 
-    let s = PtySession::spawn(id.clone(), cmd, rows, cols, app).map_err(|e| e.to_string())?;
+    let s = PtySession::spawn(id.clone(), cmd, rows, cols, app, secret).map_err(|e| e.to_string())?;
     insert(&state, id, Box::new(s));
     Ok(())
 }
@@ -189,10 +200,64 @@ fn sessions_save(app: tauri::AppHandle, sessions: Vec<SavedSession>) -> Result<(
     sessions::save(&sessions_path(&app)?, &sessions).map_err(|e| e.to_string())
 }
 
+#[derive(Serialize)]
+struct VaultStatus {
+    exists: bool,
+    unlocked: bool,
+    count: usize,
+}
+
+#[tauri::command]
+fn vault_status(vault: State<Mutex<Vault>>) -> VaultStatus {
+    let v = vault.lock().unwrap();
+    VaultStatus {
+        exists: v.exists(),
+        unlocked: v.is_unlocked(),
+        count: v.count(),
+    }
+}
+
+#[tauri::command]
+fn vault_init(passphrase: String, vault: State<Mutex<Vault>>) -> Result<(), String> {
+    vault.lock().unwrap().init(&passphrase).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn vault_unlock(passphrase: String, vault: State<Mutex<Vault>>) -> Result<(), String> {
+    vault.lock().unwrap().unlock(&passphrase).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn vault_lock(vault: State<Mutex<Vault>>) {
+    vault.lock().unwrap().lock();
+}
+
+#[tauri::command]
+fn vault_ids(vault: State<Mutex<Vault>>) -> Vec<String> {
+    vault.lock().unwrap().ids()
+}
+
+#[tauri::command]
+fn vault_set(id: String, secret: String, vault: State<Mutex<Vault>>) -> Result<(), String> {
+    vault.lock().unwrap().set(id, secret).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn vault_delete(id: String, vault: State<Mutex<Vault>>) -> Result<(), String> {
+    vault.lock().unwrap().delete(&id).map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(AppState {
             sessions: Mutex::new(HashMap::new()),
+        })
+        .setup(|app| {
+            // The vault's file paths live in the app config dir, only known at
+            // runtime — so it's managed here rather than at build time.
+            let dir = app.path().app_config_dir()?;
+            app.manage(Mutex::new(Vault::new(dir)));
+            Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             pty_spawn,
@@ -203,7 +268,14 @@ fn main() {
             pty_resize,
             session_close,
             sessions_load,
-            sessions_save
+            sessions_save,
+            vault_status,
+            vault_init,
+            vault_unlock,
+            vault_lock,
+            vault_ids,
+            vault_set,
+            vault_delete
         ])
         .run(tauri::generate_context!())
         .expect("error while running ferrule");

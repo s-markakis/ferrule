@@ -3,7 +3,7 @@ import { listen } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
 import { SessionManager } from "./manager";
 import type { SavedSession } from "./types";
-import { savedToSpec, specToSaved } from "./types";
+import { savedToSpec, specToSaved, sshKey } from "./types";
 
 const termsEl = document.getElementById("terms")!;
 const tabsEl = document.getElementById("tabs")!;
@@ -14,6 +14,11 @@ const portEl = document.getElementById("serialPort") as HTMLSelectElement;
 const baudEl = document.getElementById("baud") as HTMLInputElement;
 const treeEl = document.getElementById("tree")!;
 const folderEl = document.getElementById("folder") as HTMLInputElement;
+const vaultPassEl = document.getElementById("vaultPass") as HTMLInputElement;
+const vaultBtn = document.getElementById("vaultBtn") as HTMLButtonElement;
+const vaultStateEl = document.getElementById("vaultState") as HTMLDivElement;
+const credPassEl = document.getElementById("credPass") as HTMLInputElement;
+const credSetBtn = document.getElementById("credSet") as HTMLButtonElement;
 
 function status(msg: string) {
   statusEl.textContent = msg;
@@ -189,6 +194,76 @@ function saveActive() {
   status(`saved ${entry.name}${folder ? " / " + folder : ""}`);
 }
 
+// --- credential vault -----------------------------------------------------
+
+interface VaultStatus {
+  exists: boolean;
+  unlocked: boolean;
+  count: number;
+}
+
+async function refreshVault() {
+  let st: VaultStatus;
+  try {
+    st = await invoke<VaultStatus>("vault_status");
+  } catch (e) {
+    vaultStateEl.textContent = `vault error: ${e}`;
+    return;
+  }
+  if (st.unlocked) {
+    vaultBtn.textContent = "lock";
+    vaultStateEl.textContent = `unlocked · ${st.count} credential${st.count === 1 ? "" : "s"}`;
+  } else {
+    vaultBtn.textContent = st.exists ? "unlock" : "create";
+    vaultStateEl.textContent = st.exists ? "locked" : "no vault — set a passphrase to create";
+  }
+  credPassEl.disabled = !st.unlocked;
+  credSetBtn.disabled = !st.unlocked;
+}
+
+async function vaultButton() {
+  const st = await invoke<VaultStatus>("vault_status");
+  if (st.unlocked) {
+    await invoke("vault_lock");
+    vaultPassEl.value = "";
+    await refreshVault();
+    return;
+  }
+  const pass = vaultPassEl.value;
+  if (!pass) {
+    vaultStateEl.textContent = "enter a passphrase";
+    return;
+  }
+  try {
+    await invoke(st.exists ? "vault_unlock" : "vault_init", { passphrase: pass });
+    vaultPassEl.value = "";
+    await refreshVault();
+  } catch (e) {
+    vaultStateEl.textContent = `${e}`;
+  }
+}
+
+async function setCred() {
+  const s = mgr.active;
+  const key = s ? sshKey(s.spec) : null;
+  if (!key) {
+    vaultStateEl.textContent = "active tab is not an SSH session";
+    return;
+  }
+  if (!credPassEl.value) {
+    vaultStateEl.textContent = "enter a password";
+    return;
+  }
+  try {
+    await invoke("vault_set", { id: key, secret: credPassEl.value });
+    credPassEl.value = "";
+    await refreshVault();
+    vaultStateEl.textContent = `stored password for ${key}`;
+  } catch (e) {
+    vaultStateEl.textContent = `${e}`;
+  }
+}
+
 // --- wiring ---------------------------------------------------------------
 
 document.getElementById("connect")!.addEventListener("click", connectSsh);
@@ -196,14 +271,23 @@ document.getElementById("local")!.addEventListener("click", openLocal);
 document.getElementById("serial")!.addEventListener("click", connectSerial);
 document.getElementById("rescan")!.addEventListener("click", () => void rescanPorts());
 document.getElementById("save")!.addEventListener("click", saveActive);
+vaultBtn.addEventListener("click", () => void vaultButton());
+credSetBtn.addEventListener("click", () => void setCred());
 targetEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") connectSsh();
 });
 baudEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") connectSerial();
 });
+vaultPassEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") void vaultButton();
+});
+credPassEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") void setCred();
+});
 
-// Boot: list ports, load the tree, open a first local shell.
+// Boot: list ports, load the tree, check the vault, open a first local shell.
 void rescanPorts();
 void loadTree();
+void refreshVault();
 openLocal();

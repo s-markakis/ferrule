@@ -10,19 +10,38 @@ use crate::transport::{emit_closed, emit_data, Transport};
 use anyhow::Result;
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Write};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use tauri::AppHandle;
 
+type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
+
 pub struct PtySession {
     master: Box<dyn MasterPty + Send>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    writer: SharedWriter,
     child: Mutex<Box<dyn Child + Send + Sync>>,
+}
+
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
 }
 
 impl PtySession {
     /// Run `cmd` under a fresh PTY and pump its output to the tab `id`.
-    pub fn spawn(id: String, mut cmd: CommandBuilder, rows: u16, cols: u16, app: AppHandle) -> Result<Self> {
+    ///
+    /// If `secret` is set (a vault password for an SSH session), the reader
+    /// watches for the first password/passphrase prompt and types it into the
+    /// PTY, then disarms. The secret is only ever *written* in — it never goes
+    /// into a `pty://data` event, and ssh's prompt has echo off, so it stays
+    /// off the screen.
+    pub fn spawn(
+        id: String,
+        mut cmd: CommandBuilder,
+        rows: u16,
+        cols: u16,
+        app: AppHandle,
+        secret: Option<String>,
+    ) -> Result<Self> {
         cmd.env("TERM", "xterm-256color");
 
         let pty_system = native_pty_system();
@@ -38,9 +57,11 @@ impl PtySession {
         drop(pair.slave);
 
         let mut reader = pair.master.try_clone_reader()?;
-        let writer = pair.master.take_writer()?;
+        let writer: SharedWriter = Arc::new(Mutex::new(pair.master.take_writer()?));
+        let inject_writer = writer.clone();
 
         thread::spawn(move || {
+            let mut armed = secret.is_some();
             let mut buf = [0u8; 8192];
             loop {
                 match reader.read(&mut buf) {
@@ -49,9 +70,21 @@ impl PtySession {
                         break;
                     }
                     Ok(n) => {
+                        let chunk = &buf[..n];
                         // Raw bytes, not a String: a read can split a UTF-8
                         // sequence, and xterm.js decodes the byte stream itself.
-                        emit_data(&app, &id, buf[..n].to_vec());
+                        emit_data(&app, &id, chunk.to_vec());
+
+                        if armed && (contains(chunk, b"assword") || contains(chunk, b"assphrase")) {
+                            if let Some(pw) = secret.as_deref() {
+                                if let Ok(mut w) = inject_writer.lock() {
+                                    let _ = w.write_all(pw.as_bytes());
+                                    let _ = w.write_all(b"\r");
+                                    let _ = w.flush();
+                                }
+                            }
+                            armed = false; // one shot: never retry a wrong secret
+                        }
                     }
                 }
             }
@@ -59,11 +92,10 @@ impl PtySession {
 
         Ok(Self {
             master: pair.master,
-            writer: Mutex::new(writer),
+            writer,
             child: Mutex::new(child),
         })
     }
-
 }
 
 impl Transport for PtySession {

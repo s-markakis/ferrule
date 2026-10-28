@@ -62,7 +62,9 @@ fine, just slower. Edit the `target-dir` path for your checkout.
    flow overrides plumbed in the backend
 4. ✅ Tabs (id-keyed sessions) + persisted session tree — TOML in the app
    config dir, one level of folders, **no secrets stored** (host/user/port only)
-5. Credential vault — **qsafe-backed**, unlocked once per app session
+5. ✅ Credential vault — **qsafe-backed** (dedicated PQ keypair in the config
+   dir); unlock once per app session, secrets held in memory only; auto-login by
+   injecting the stored password at ssh's prompt via the PTY
 6. Broadcast input — type once, send to many selected sessions
 7. Per-session logging + keyword highlighting
 8. Device awareness — prompt detection, paste-guard, safe-mode banner
@@ -83,13 +85,31 @@ would break every legacy connect. A DSA-only host needs an older `ssh` binary.
 Use the `/dev/cu.*` device for outgoing connections, not `/dev/tty.*` (the latter
 blocks on carrier-detect).
 
+## Credential vault
+
+ferrule owns a dedicated qsafe hybrid PQ keypair (`vault_key.bin` 0600 + `.pub`)
+in its app config dir. The credential store (`vault.qsafe`) is encrypted to that
+public key.
+
+- **Unlock** (once per app session) uses the passphrase + secret key to decrypt
+  the store into memory. **Adding a credential re-encrypts with the public key
+  alone — no passphrase re-prompt.**
+- Passwords are keyed by SSH target (`user@host:port`). On connect, a matching
+  entry is injected at ssh's password prompt through the PTY — it never touches
+  disk, argv, env, or a `pty://data` event, and ssh's prompt has echo off so it
+  never appears on screen. The frontend can *set* a password but can never read
+  one back.
+- Passphrase and plaintext never hit disk: qsafe reads the passphrase from
+  `/dev/stdin` and reads/writes plaintext over `-`.
+- *Hardening TODO:* zeroize in-memory secrets on lock (the `zeroize` crate).
+
 ## Safe defaults & authorized use
 
 ferrule is operator tooling for **authorized** network administration and
 penetration testing of devices you own or have written permission to access.
 
-- Credentials are never written to the repo or logged in plaintext; they live in
-  a qsafe vault (step 5) and are held only in memory while unlocked.
+- Credentials live in the qsafe vault, held only in memory while unlocked; the
+  session tree (TOML) stores host/user/port but **never** secrets.
 - Session logs may capture sensitive output — they are gitignored and belong
   outside synced/world-readable locations.
 - The paste-guard (step 8) exists to stop fat-fingered config pushes to live gear.

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Session } from "./session";
 import type { Spec } from "./types";
+import { sshKey } from "./types";
 
 function newId(): string {
   try {
@@ -54,6 +55,7 @@ export class SessionManager {
           user: spec.user,
           port: spec.port,
           legacy: spec.legacy,
+          credId: sshKey(spec), // backend injects a stored password if present
           rows,
           cols,
         });

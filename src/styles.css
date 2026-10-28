@@ -80,6 +80,67 @@ body {
   font: inherit;
 }
 
+.vault {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.vault-row {
+  display: flex;
+  gap: 6px;
+}
+
+.vault-row input {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 4px 6px;
+  font: inherit;
+}
+
+.vault-row input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.vault-row input:disabled {
+  opacity: 0.45;
+}
+
+.vault-row button {
+  background: var(--line);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  padding: 4px 8px;
+  font: inherit;
+  cursor: pointer;
+}
+
+.vault-row button:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.vault-row button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.vault-state {
+  color: var(--muted);
+  font-size: 11px;
+  min-height: 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 #tree {
   flex: 1;
   overflow-y: auto;

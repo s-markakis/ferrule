@@ -14,6 +14,17 @@
           <input id="folder" type="text" placeholder="folder" title="folder for the active session when you hit ★" />
           <button id="save" title="save the active session to the tree">★</button>
         </div>
+        <div class="vault">
+          <div class="vault-row">
+            <input id="vaultPass" type="password" placeholder="vault passphrase" autocomplete="off" />
+            <button id="vaultBtn">unlock</button>
+          </div>
+          <div class="vault-row">
+            <input id="credPass" type="password" placeholder="password → active SSH tab" autocomplete="off" disabled />
+            <button id="credSet" title="store this password in the vault for the active SSH tab" disabled>🔑</button>
+          </div>
+          <div id="vaultState" class="vault-state"></div>
+        </div>
         <div id="tree"></div>
       </aside>
 

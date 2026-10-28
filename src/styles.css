@@ -1,0 +1,22 @@
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: #0b0e14;
+  overflow: hidden;
+}
+
+#terminal {
+  position: fixed;
+  inset: 0;
+  padding: 6px;
+}
+
+/* xterm sizes to its container; FitAddon reads this height. */
+.xterm {
+  height: 100%;
+}

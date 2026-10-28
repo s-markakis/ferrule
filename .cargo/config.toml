@@ -1,0 +1,5 @@
+# PandorasBox is exFAT: it can't hold the symlinks in a macOS .app bundle and
+# cargo's lockfile churn is slow on it. Source stays here; build artifacts go
+# to local APFS. Change this path if you check out elsewhere.
+[build]
+target-dir = "/Users/sp1r4/.cache/ferrule/target"

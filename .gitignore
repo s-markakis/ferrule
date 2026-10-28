@@ -1,0 +1,17 @@
+# Build artifacts
+/dist
+node_modules/
+# cargo target is redirected to local APFS (see .cargo/config.toml), but ignore
+# the default location too in case the override is removed.
+src-tauri/target/
+src-tauri/gen/
+
+# Secrets & loot: credentials live in a qsafe vault, never in the repo.
+*.key
+*.pem
+*.session.json
+secrets/
+
+# macOS (exFAT writes AppleDouble sidecars that break Tauri's capability scan)
+.DS_Store
+._*

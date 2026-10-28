@@ -55,11 +55,30 @@
           <button id="guard" title="confirm multi-line pastes before sending">⛉ guard</button>
           <button id="log" title="log the active session to a file">● log</button>
           <button id="hl" title="highlight keywords (errors, warnings, up/ok)">hl</button>
+          <button id="sftp" title="SFTP file browser for the active SSH tab (key/agent auth)">sftp</button>
           <div id="tabs"></div>
         </div>
         <div id="banner" class="banner"></div>
         <div id="terms"></div>
       </main>
+    </div>
+
+    <div id="sftpModal" class="modal hidden">
+      <div class="modal-box sftp-box">
+        <div class="sftp-head">
+          <span class="modal-title">SFTP</span>
+          <button id="sftpUp" title="parent directory">↑</button>
+          <input id="sftpPath" type="text" spellcheck="false" />
+          <button id="sftpGo">go</button>
+          <button id="sftpClose" title="close">✕</button>
+        </div>
+        <div id="sftpList" class="sftp-list"></div>
+        <div class="sftp-foot">
+          <input id="sftpLocal" type="text" spellcheck="false" placeholder="local dir for ↓ downloads, or local file path to upload" />
+          <button id="sftpUpload">upload →</button>
+        </div>
+        <div id="sftpStatus" class="sftp-status"></div>
+      </div>
     </div>
 
     <div id="pasteModal" class="modal hidden">

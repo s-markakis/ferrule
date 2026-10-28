@@ -502,6 +502,127 @@ body {
   background: #2a1620;
 }
 
+/* ---- SFTP panel ---- */
+
+.sftp-box {
+  width: min(680px, 92vw);
+  height: 70vh;
+}
+.sftp-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sftp-head .modal-title {
+  margin-right: 4px;
+}
+#sftpPath {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font: inherit;
+}
+#sftpPath:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.sftp-head button {
+  background: var(--line);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  padding: 5px 9px;
+  font: inherit;
+  cursor: pointer;
+}
+.sftp-head button:hover {
+  border-color: var(--accent);
+}
+.sftp-list {
+  flex: 1;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.sftp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-bottom: 1px solid #141924;
+}
+.sftp-row:hover {
+  background: #161b27;
+}
+.sftp-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sftp-row.dir .sftp-name {
+  color: #7aa2f7;
+  cursor: pointer;
+}
+.sftp-size {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.sftp-dl {
+  background: none;
+  border: 1px solid var(--line2);
+  border-radius: 4px;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  padding: 1px 7px;
+}
+.sftp-dl:hover {
+  border-color: var(--accent);
+}
+.sftp-foot {
+  display: flex;
+  gap: 8px;
+}
+#sftpLocal {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 5px 8px;
+  font: inherit;
+}
+#sftpLocal:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+#sftpUpload {
+  background: var(--line);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  padding: 5px 12px;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+#sftpUpload:hover {
+  border-color: var(--accent);
+}
+.sftp-status {
+  color: var(--muted);
+  font-size: 11px;
+  min-height: 14px;
+}
+
 .tab-label {
   max-width: 180px;
   overflow: hidden;

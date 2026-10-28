@@ -4,6 +4,7 @@
 mod pty;
 mod serial;
 mod sessions;
+mod sftp;
 mod transport;
 mod vault;
 
@@ -33,7 +34,7 @@ struct AppState {
 /// NB: `ssh-dss` is deliberately absent. OpenSSH 10.x dropped it entirely, and
 /// a single unknown token makes the whole option fatal (`Bad key types`), which
 /// would break *every* legacy connect. Any DSA-only host needs an old `ssh`.
-const LEGACY_SSH_OPTS: &[&str] = &[
+pub const LEGACY_SSH_OPTS: &[&str] = &[
     "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1,diffie-hellman-group-exchange-sha1",
     "HostKeyAlgorithms=+ssh-rsa",
     "PubkeyAcceptedAlgorithms=+ssh-rsa",
@@ -241,6 +242,41 @@ fn sessions_save(app: tauri::AppHandle, sessions: Vec<SavedSession>) -> Result<(
     sessions::save(&sessions_path(&app)?, &sessions).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn sftp_list(
+    host: String,
+    port: Option<u16>,
+    user: Option<String>,
+    legacy: bool,
+    path: String,
+) -> Result<Vec<sftp::Entry>, String> {
+    sftp::list(&host, port, user.as_deref(), legacy, &path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sftp_get(
+    host: String,
+    port: Option<u16>,
+    user: Option<String>,
+    legacy: bool,
+    remote: String,
+    local: String,
+) -> Result<(), String> {
+    sftp::get(&host, port, user.as_deref(), legacy, &remote, &local).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sftp_put(
+    host: String,
+    port: Option<u16>,
+    user: Option<String>,
+    legacy: bool,
+    local: String,
+    remote: String,
+) -> Result<(), String> {
+    sftp::put(&host, port, user.as_deref(), legacy, &local, &remote).map_err(|e| e.to_string())
+}
+
 #[derive(Serialize)]
 struct VaultStatus {
     exists: bool,
@@ -312,6 +348,9 @@ fn main() {
             log_stop,
             sessions_load,
             sessions_save,
+            sftp_list,
+            sftp_get,
+            sftp_put,
             vault_status,
             vault_init,
             vault_unlock,

@@ -8,6 +8,7 @@ import type { SavedSession } from "./types";
 import { savedToSpec, specToSaved, sshKey } from "./types";
 import { toggleHighlight } from "./highlight";
 import { deviceLabel, isNetworkDevice } from "./detect";
+import { initSftp, openSftp } from "./sftp";
 
 const termsEl = document.getElementById("terms")!;
 const tabsEl = document.getElementById("tabs")!;
@@ -360,6 +361,15 @@ guardBtn.addEventListener("click", () => {
   mgr.setGuard(on);
   status(on ? "paste-guard on" : "paste-guard off");
 });
+const sftpBtn = document.getElementById("sftp") as HTMLButtonElement;
+sftpBtn.addEventListener("click", () => {
+  const s = mgr.active;
+  if (!s || s.spec.kind !== "ssh") {
+    status("SFTP needs an active SSH tab");
+    return;
+  }
+  openSftp({ host: s.spec.host, user: s.spec.user, port: s.spec.port, legacy: s.spec.legacy });
+});
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !pasteModal.classList.contains("hidden")) closePaste();
 });
@@ -376,7 +386,8 @@ credPassEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") void setCred();
 });
 
-// Boot: list ports, load the tree, check the vault, open a first local shell.
+// Boot: wire SFTP, list ports, load the tree, check the vault, open a shell.
+initSftp();
 void rescanPorts();
 void loadTree();
 void refreshVault();

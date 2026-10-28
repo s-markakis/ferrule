@@ -76,7 +76,9 @@ fine, just slower. Edit the `target-dir` path for your checkout.
    MikroTik RouterOS, shell → per-tab badge + live-device banner); **paste-guard**
    that holds a multi-line paste for confirmation (showing line count, target
    count when broadcasting, and device), on by default
-9. SFTP panel + optional MCP bridge to `netssh` / `golem`
+9. ✅ SFTP panel (list/navigate/download/upload via the system `sftp`, key/agent
+   auth) · ◻ MCP bridge to `netssh`/`golem` — designed below, implementation
+   deferred until wired against netssh's live MCP interface
 
 ### Legacy SSH (the step-2 risk, now resolved)
 
@@ -87,6 +89,36 @@ pubkey algorithms to OpenSSH's modern defaults. Verified against OpenSSH 10.3p1
 (all compiled in). **`ssh-dss` is intentionally excluded** — OpenSSH 10.x removed
 it, and one unknown token makes the whole option fatal (`Bad key types`), which
 would break every legacy connect. A DSA-only host needs an older `ssh` binary.
+
+## SFTP
+
+The `sftp` button opens a file browser for the active SSH tab: navigate the
+remote tree, download a file to a local directory, or upload a local file to the
+current remote directory. It shells out to the system `sftp` in batch mode with
+`BatchMode=yes` — so it uses **key/agent auth** and fails fast on a
+password-only host rather than hanging. Unknown host keys are TOFU-added
+(`accept-new`); a *changed* key is still refused.
+
+## Interop with netssh / golem (MCP bridge — designed, not yet built)
+
+ferrule is the human front-end; [`netssh`] is the AI-drivable SSH broker + MCP
+server, and `golem` is the local agent. They already share two things, so a
+session you keep in one is usable from the other:
+
+- the **qsafe vault** (same keypair/identity can protect both stores), and
+- **session definitions** (ferrule's `sessions.toml` is plain, secret-free data).
+
+The remaining bridge is a small control surface so the agent and the terminal
+can meet on the *same* live session:
+
+- **ferrule → netssh:** hand an open tab's target to netssh so golem can drive
+  it programmatically while you watch.
+- **netssh → ferrule:** subscribe to netssh's session events and mirror them
+  into a ferrule tab (read-only or shared-input).
+
+This needs netssh's actual MCP method/stream shape to wire correctly, so it's
+intentionally left for a focused pass against that interface rather than guessed
+at here.
 
 ### macOS serial gotcha
 

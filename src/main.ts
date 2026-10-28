@@ -9,6 +9,11 @@ import { savedToSpec, specToSaved, sshKey } from "./types";
 import { toggleHighlight } from "./highlight";
 import { deviceLabel, isNetworkDevice } from "./detect";
 import { initSftp, openSftp } from "./sftp";
+import { initialDark, setTheme } from "./theme";
+
+// Set the theme class before any terminal is created, so the first xterm reads
+// the right palette from CSS.
+setTheme(initialDark());
 
 const termsEl = document.getElementById("terms")!;
 const tabsEl = document.getElementById("tabs")!;
@@ -360,6 +365,11 @@ guardBtn.addEventListener("click", () => {
   const on = guardBtn.classList.toggle("active");
   mgr.setGuard(on);
   status(on ? "paste-guard on" : "paste-guard off");
+});
+const themeBtn = document.getElementById("theme") as HTMLButtonElement;
+themeBtn.addEventListener("click", () => {
+  setTheme(!document.body.classList.contains("dark"));
+  mgr.applyTheme(); // re-theme open terminals
 });
 const sftpBtn = document.getElementById("sftp") as HTMLButtonElement;
 sftpBtn.addEventListener("click", () => {

@@ -7,6 +7,7 @@ import { specTitle } from "./types";
 import { highlight, isHighlight } from "./highlight";
 import type { Device } from "./detect";
 import { detectPrompt, stripAnsi } from "./detect";
+import { termTheme } from "./theme";
 
 export interface SessionHooks {
   // Keystrokes — the manager may fan these out to a broadcast group.
@@ -50,7 +51,7 @@ export class Session {
       fontFamily: '"SF Mono", Menlo, monospace',
       fontSize: 13,
       cursorBlink: true,
-      theme: { background: "#0b0e14", foreground: "#c5c8c6", cursor: "#c5c8c6" },
+      theme: termTheme(),
     });
     this.fit = new FitAddon();
     this.term.loadAddon(this.fit);
@@ -87,6 +88,11 @@ export class Session {
     const text = this.decoder.decode(bytes, { stream: true });
     this.term.write(isHighlight() ? highlight(text) : text);
     this.sniff(text);
+  }
+
+  // Re-read the theme from CSS variables (after a light/dark toggle).
+  applyTheme() {
+    this.term.options.theme = termTheme();
   }
 
   private sniff(text: string) {

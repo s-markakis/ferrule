@@ -1,12 +1,36 @@
+/* NOCTIS palette (matches sp1r4 / s-markakis.github.io): warm paper + ink with
+   a single brick-red accent. Light is the default; `body.dark` flips it — the
+   same mechanism the site uses. */
 :root {
+  color-scheme: light;
+  --bg: #f0efe9;
+  --panel: #ffffff;
+  --line: #e0deda;
+  --line2: #d6d3cd;
+  --fg: #0f0f0f;
+  --muted: #6b675f;
+  --accent: #c63d1f;
+  --danger: #c63d1f;
+  --on-accent: #ffffff;
+  --hover: color-mix(in srgb, var(--fg) 6%, transparent);
+  --wash: color-mix(in srgb, var(--accent) 14%, transparent);
+  --sel: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+body.dark {
   color-scheme: dark;
-  --bg: #0b0e14;
-  --panel: #11151f;
-  --line: #1c2230;
-  --line2: #2a3242;
-  --fg: #c5c8c6;
-  --muted: #8a909e;
-  --accent: #5eead4;
+  --bg: #0f0f0f;
+  --panel: #1a1a1a;
+  --line: #2a2a2a;
+  --line2: #3a3a3a;
+  --fg: #f4f3ef;
+  --muted: #807b72;
+  --accent: #c63d1f;
+  --danger: #c63d1f;
+  --on-accent: #ffffff;
+  --hover: color-mix(in srgb, var(--fg) 8%, transparent);
+  --wash: color-mix(in srgb, var(--accent) 24%, transparent);
+  --sel: color-mix(in srgb, var(--accent) 34%, transparent);
 }
 
 * {
@@ -70,7 +94,7 @@ body {
   border-color: var(--accent);
 }
 
-.side-head #save {
+.side-head button {
   background: var(--line);
   color: var(--accent);
   border: 1px solid var(--line2);
@@ -169,7 +193,7 @@ body {
 }
 
 .leaf:hover {
-  background: #161b27;
+  background: var(--hover);
 }
 
 .leaf-label {
@@ -193,7 +217,7 @@ body {
   background: var(--accent);
 }
 .leaf.kind-serial::before {
-  background: #e0af68;
+  background: var(--muted);
 }
 
 .leaf-del {
@@ -209,7 +233,7 @@ body {
   visibility: visible;
 }
 .leaf-del:hover {
-  color: #f7768e;
+  color: var(--danger);
 }
 
 /* ---- main column ---- */
@@ -332,8 +356,8 @@ body {
 }
 #cast.active,
 #log.active {
-  color: #f7768e;
-  border-color: #f7768e;
+  color: var(--danger);
+  border-color: var(--danger);
 }
 #hl.active,
 #guard.active {
@@ -376,7 +400,7 @@ body {
 }
 
 .tab.member {
-  border-color: #f7768e;
+  border-color: var(--danger);
 }
 
 .tab-cast {
@@ -389,11 +413,11 @@ body {
   line-height: 1;
 }
 .tab-cast.on {
-  color: #f7768e;
+  color: var(--danger);
 }
 
 .tab-rec {
-  color: #f7768e;
+  color: var(--danger);
   font-size: 9px;
   line-height: 1;
 }
@@ -407,10 +431,10 @@ body {
 }
 .dev-cisco,
 .dev-cisco-config {
-  color: #7aa2f7;
+  color: var(--muted);
 }
 .dev-mikrotik {
-  color: #e0af68;
+  color: var(--muted);
 }
 .dev-linux {
   color: var(--muted);
@@ -425,13 +449,13 @@ body {
   display: block;
   padding: 3px 10px;
   font-size: 11px;
-  background: #1a2130;
-  color: #e0af68;
+  background: var(--wash);
+  color: var(--accent);
   border-bottom: 1px solid var(--line);
 }
 .banner.show.danger {
-  background: #2a1620;
-  color: #f7768e;
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 /* ---- paste-guard modal ---- */
@@ -467,7 +491,7 @@ body {
   color: var(--muted);
 }
 .modal-info.danger {
-  color: #f7768e;
+  color: var(--danger);
 }
 .modal-preview {
   margin: 0;
@@ -495,11 +519,11 @@ body {
   cursor: pointer;
 }
 #pasteSend {
-  color: #f7768e;
-  border-color: #f7768e;
+  color: var(--danger);
+  border-color: var(--danger);
 }
 #pasteSend:hover {
-  background: #2a1620;
+  background: var(--wash);
 }
 
 /* ---- SFTP panel ---- */
@@ -554,10 +578,10 @@ body {
   align-items: center;
   gap: 8px;
   padding: 4px 8px;
-  border-bottom: 1px solid #141924;
+  border-bottom: 1px solid var(--line);
 }
 .sftp-row:hover {
-  background: #161b27;
+  background: var(--hover);
 }
 .sftp-name {
   flex: 1;
@@ -566,7 +590,7 @@ body {
   white-space: nowrap;
 }
 .sftp-row.dir .sftp-name {
-  color: #7aa2f7;
+  color: var(--accent);
   cursor: pointer;
 }
 .sftp-size {
@@ -638,7 +662,7 @@ body {
   padding: 0 2px;
 }
 .tab-close:hover {
-  color: #f7768e;
+  color: var(--danger);
 }
 
 /* ---- terminals ---- */
@@ -651,7 +675,7 @@ body {
 
 /* a clear reminder that keystrokes are going to many tabs at once */
 #terms.casting {
-  box-shadow: inset 0 0 0 2px #f7768e;
+  box-shadow: inset 0 0 0 2px var(--danger);
 }
 
 .term {
@@ -662,4 +686,17 @@ body {
 
 .xterm {
   height: 100%;
+}
+
+/* on-brand overrides: config-mode badge + filled (dangerous) cast button */
+.dev-cisco-config {
+  color: var(--accent);
+}
+#cast.active {
+  background: var(--danger);
+  color: var(--on-accent);
+}
+
+.side-head #theme {
+  color: var(--muted);
 }

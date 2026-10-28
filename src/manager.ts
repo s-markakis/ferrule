@@ -225,6 +225,11 @@ export class SessionManager {
     return this.logging.has(id);
   }
 
+  // Re-theme every open terminal after a light/dark toggle.
+  applyTheme() {
+    for (const s of this.sessions.values()) s.applyTheme();
+  }
+
   private renderTabs() {
     this.tabsEl.innerHTML = "";
     for (const [id, s] of this.sessions) {

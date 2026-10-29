@@ -57,8 +57,9 @@ npm run tauri build    # produces target/release/bundle/macos/ferrule.app
   focus to the other pane; the active pane carries a top accent bar.
 - Tabs: drag to reorder, double-click to rename. Sidebar: drag edge to resize.
 - Toolbar keeps only the five per-session toggles (cast/guard/log/rec/hl); the
-  sftp/snippets/netssh/copilot panels live in the palette. A bottom status bar
-  shows the message, tab count, device and broadcast state.
+  sftp/snippets/macros/triggers/logs/netssh/copilot panels and the
+  auto-reconnect toggle live in the palette. A bottom status bar shows the
+  message, tab count, device and broadcast state.
 
 ## Tests
 
@@ -108,6 +109,23 @@ fine, just slower. Edit the `target-dir` path for your checkout.
 
 ### Beyond the roadmap
 
+- **Workspace restore** — the open tabs and the split layout are persisted on
+  change and restored on next launch (local shells respawn, ssh/serial
+  reconnect). Close with nothing open → a fresh local shell.
+- **Macros (expect/send)** — scripted login/config sequences: one step per line,
+  `command  @@ expect-regex`. Each step sends, then gates the next on the
+  device echoing its pattern (15s timeout, aborts on a wrong prompt). Scoped to
+  a device, persisted, run against the active tab. The deterministic automation
+  the copilot doesn't give you.
+- **Triggers** — a regex on output lines that *acts*: `alert` surfaces a notice,
+  `stopcast` halts an active broadcast the moment one target errors, so a bad
+  config push can't fan out to the whole group.
+- **Logs & casts browser** — view a log's tail, reveal a file in Finder, or copy
+  the `asciinema play` command, without leaving the app (⌘K → "logs & casts").
+- **Auto-reconnect** (opt-in, ⌘K) — re-spawns a dropped ssh/serial tab with
+  linear backoff (capped at 5 tries, reset once bytes flow). Paired with ssh
+  keepalive (`ServerAliveInterval=30`), a silently-dropped link comes back on
+  its own; a local shell's exit is always left alone.
 - **Reconnect** a dead tab (⟳) — re-spawns the same spec under its id, reusing
   the terminal.
 - **Scrollback search** (⌘F), **font zoom** (⌘ +/−/0, persisted), **copy-on-select**
@@ -207,7 +225,8 @@ public key.
   one back.
 - Passphrase and plaintext never hit disk: qsafe reads the passphrase from
   `/dev/stdin` and reads/writes plaintext over `-`.
-- *Hardening TODO:* zeroize in-memory secrets on lock (the `zeroize` crate).
+- In-memory secrets are held as `Zeroizing` (the `zeroize` crate) — wiped from
+  memory on lock or drop, not left for a core dump to recover.
 
 ## Safe defaults & authorized use
 

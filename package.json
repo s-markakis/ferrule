@@ -1,7 +1,7 @@
 {
   "name": "ferrule",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "clean:dot": "find ./src-tauri/capabilities ./src-tauri/icons -name '._*' -delete 2>/dev/null || true",

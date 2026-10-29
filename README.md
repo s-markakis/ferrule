@@ -44,8 +44,26 @@ npm run tauri dev      # launches the window with hot-reloaded frontend
 Release bundle:
 
 ```sh
-npm run tauri build    # produces target/release/bundle/macos/ferrule.app
+npm run tauri build    # macOS: .app + .dmg under target/release/bundle/
 ```
+
+### Platforms
+
+macOS is the primary target. Linux and Windows build from the same tree:
+
+- **Linux** — full parity (the control socket, netssh bridge, vault and serial
+  all work; `.deb` / `.AppImage` / `.rpm`).
+- **Windows** — terminal, SSH (system OpenSSH), serial, tabs, broadcast,
+  logging, macros and triggers all work. **Not** on Windows: the control socket
+  (Claude Code bridge) and the netssh bridge — both are Unix-domain-socket only,
+  so they're compiled out and report as unavailable. The qsafe vault needs a
+  Unix-like `qsafe` (it feeds the passphrase over `/dev/stdin`), so it degrades
+  to unavailable rather than storing secrets unsafely.
+
+Cross-platform installers are built in CI (native per-OS), not cross-compiled:
+the **build-installers** workflow (manual, `workflow_dispatch`) produces the
+Linux/Windows installers as private workflow artifacts to test before any public
+release.
 
 ## Keyboard & palette
 

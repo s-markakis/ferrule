@@ -6,16 +6,31 @@
 //! returns the recent-output ring; `send` writes bytes to a session's input.
 
 use crate::transport::Transport;
-use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::io::{Read, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(not(unix))]
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::thread;
 
 type Sessions = Arc<Mutex<HashMap<String, Box<dyn Transport>>>>;
 type Meta = Arc<Mutex<HashMap<String, String>>>;
+
+// The control surface is a Unix domain socket. Windows std has no equivalent
+// without a new dependency, so the Claude Code bridge is Unix-only for now;
+// the rest of the app runs fine without it.
+#[cfg(not(unix))]
+pub fn start(_path: PathBuf, _sessions: Sessions, _meta: Meta) {}
+
+#[cfg(unix)]
+pub use unix_impl::start;
+
+#[cfg(unix)]
+mod unix_impl {
+use super::{Meta, Sessions};
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::PathBuf;
+use std::thread;
 
 pub fn start(path: PathBuf, sessions: Sessions, meta: Meta) {
     thread::spawn(move || {
@@ -92,3 +107,4 @@ fn dispatch(req: &Value, sessions: &Sessions, meta: &Meta) -> Value {
         _ => json!({ "ok": false, "error": "unknown op" }),
     }
 }
+} // mod unix_impl

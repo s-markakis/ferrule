@@ -53,21 +53,45 @@ pub const LEGACY_SSH_OPTS: &[&str] = &[
 ];
 
 fn local_shell_cmd() -> CommandBuilder {
-    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-    let mut cmd = CommandBuilder::new(shell);
-    if let Ok(home) = std::env::var("HOME") {
-        cmd.cwd(home);
+    #[cfg(windows)]
+    {
+        let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "powershell.exe".into());
+        let mut cmd = CommandBuilder::new(shell);
+        if let Ok(home) = std::env::var("USERPROFILE") {
+            cmd.cwd(home);
+        }
+        cmd
     }
-    cmd
+    #[cfg(not(windows))]
+    {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into());
+        let mut cmd = CommandBuilder::new(shell);
+        if let Ok(home) = std::env::var("HOME") {
+            cmd.cwd(home);
+        }
+        cmd
+    }
 }
 
 fn ssh_path() -> String {
-    for p in ["/usr/bin/ssh", "/opt/homebrew/bin/ssh", "/usr/local/bin/ssh"] {
+    #[cfg(windows)]
+    {
+        // Windows 10+ ships OpenSSH here; otherwise fall back to PATH.
+        let p = r"C:\Windows\System32\OpenSSH\ssh.exe";
         if std::path::Path::new(p).exists() {
             return p.into();
         }
+        "ssh.exe".into()
     }
-    "ssh".into()
+    #[cfg(not(windows))]
+    {
+        for p in ["/usr/bin/ssh", "/opt/homebrew/bin/ssh", "/usr/local/bin/ssh"] {
+            if std::path::Path::new(p).exists() {
+                return p.into();
+            }
+        }
+        "ssh".into()
+    }
 }
 
 fn insert(state: &State<AppState>, id: String, s: Box<dyn Transport>) {
@@ -412,6 +436,21 @@ fn evidence_reveal(kind: String, name: String, app: tauri::AppHandle) -> Result<
         .arg(&path)
         .spawn()
         .map_err(|e| e.to_string())?;
+    // Windows Explorer selects the file; xdg-open has no "reveal", so open the
+    // containing directory in the Linux file manager instead.
+    #[cfg(target_os = "windows")]
+    std::process::Command::new("explorer")
+        .arg("/select,")
+        .arg(&path)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    if let Some(parent) = path.parent() {
+        std::process::Command::new("xdg-open")
+            .arg(parent)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 

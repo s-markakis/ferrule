@@ -22,11 +22,18 @@ use std::process::{Command, Stdio};
 use zeroize::Zeroizing;
 
 fn qsafe_path() -> String {
+    #[cfg(not(windows))]
     for p in ["/opt/homebrew/bin/qsafe", "/usr/local/bin/qsafe", "/usr/bin/qsafe"] {
         if Path::new(p).exists() {
             return p.into();
         }
     }
+    // On Windows (and as a fallback elsewhere) rely on PATH. Note: qsafe reads
+    // the passphrase from /dev/stdin, so the vault needs a Unix-like qsafe; on
+    // Windows it degrades to "unavailable" rather than storing secrets unsafely.
+    #[cfg(windows)]
+    return "qsafe.exe".into();
+    #[cfg(not(windows))]
     "qsafe".into()
 }
 

@@ -9,8 +9,23 @@
 //! This is command-oriented (run → cleaned output), not a raw PTY stream, so it
 //! surfaces as a console pane rather than an xterm tab.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use serde_json::{json, Value};
+
+// netssh's broker speaks over a Unix domain socket, so the bridge is Unix-only.
+// On Windows the commands still exist but report the broker as unreachable.
+#[cfg(not(unix))]
+fn request(_req: &Value, _timeout_secs: u64) -> Result<Value> {
+    anyhow::bail!("netssh bridge requires a Unix socket (not available on Windows)")
+}
+
+#[cfg(unix)]
+use unix_impl::request;
+
+#[cfg(unix)]
+mod unix_impl {
+use anyhow::{Context, Result};
+use serde_json::Value;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -35,7 +50,7 @@ fn socket_path() -> PathBuf {
 }
 
 /// One request object, one response object, per connection (netssh's framing).
-fn request(req: &Value, timeout_secs: u64) -> Result<Value> {
+pub fn request(req: &Value, timeout_secs: u64) -> Result<Value> {
     let path = socket_path();
     let mut sock = UnixStream::connect(&path)
         .with_context(|| format!("netssh daemon not reachable at {}", path.display()))?;
@@ -61,6 +76,7 @@ fn request(req: &Value, timeout_secs: u64) -> Result<Value> {
     let end = buf.iter().position(|&b| b == b'\n').unwrap_or(buf.len());
     serde_json::from_slice(&buf[..end]).context("malformed netssh reply")
 }
+} // mod unix_impl
 
 #[tauri::command]
 pub fn netssh_up() -> bool {

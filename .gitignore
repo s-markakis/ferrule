@@ -15,3 +15,10 @@ secrets/
 # macOS (exFAT writes AppleDouble sidecars that break Tauri's capability scan)
 .DS_Store
 ._*
+
+# Per-checkout cargo target-dir override (this mac redirects to APFS; see README exFAT note)
+.cargo/config.toml
+
+# Mobile icon assets (desktop app — not committed)
+src-tauri/icons/android/
+src-tauri/icons/ios/

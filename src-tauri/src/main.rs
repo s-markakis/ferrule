@@ -10,6 +10,7 @@ mod sessions;
 mod sftp;
 mod snippets;
 mod transport;
+mod tunnels;
 mod vault;
 
 use portable_pty::CommandBuilder;
@@ -25,6 +26,7 @@ use tauri::{Manager, State};
 use copilot::copilot_ask;
 use netssh::{netssh_run, netssh_sessions, netssh_up};
 use transport::Transport;
+use tunnels::{Tunnel, TunnelInfo, Tunnels};
 use vault::Vault;
 
 /// Live sessions, keyed by the tab id the frontend assigns. Removing an entry
@@ -113,6 +115,7 @@ fn ssh_connect(
     port: Option<u16>,
     user: Option<String>,
     legacy: bool,
+    jump: Option<String>,
     cred_id: Option<String>,
     rows: u16,
     cols: u16,
@@ -150,6 +153,12 @@ fn ssh_connect(
     for opt in ["ServerAliveInterval=30", "ServerAliveCountMax=3"] {
         cmd.arg("-o");
         cmd.arg(opt);
+    }
+    // Bastion / jump host: let ssh build the ProxyJump chain. One or more
+    // comma-separated hops (user@host[:port]).
+    if let Some(j) = jump.as_deref().map(str::trim).filter(|j| !j.is_empty()) {
+        cmd.arg("-J");
+        cmd.arg(j);
     }
     // ssh handles its own host-key prompt and auth interactively in the PTY.
     let target = match user {
@@ -369,8 +378,19 @@ fn evidence_kind(kind: &str) -> Result<&'static str, String> {
     match kind {
         "logs" => Ok("logs"),
         "casts" => Ok("casts"),
+        "configs" => Ok("configs"),
         _ => Err("unknown evidence kind".into()),
     }
+}
+
+/// Save a config snapshot (the current scrollback of a device tab) under the
+/// 0700 `configs` dir, for later diffing. Named `<host>-<stamp>.txt` so
+/// snapshots of the same device sort and group together.
+#[tauri::command]
+fn snapshot_save(host: String, text: String, app: tauri::AppHandle) -> Result<String, String> {
+    let path = evidence_dir(&app, "configs")?.join(format!("{}-{}.txt", sanitize(&host), stamp()));
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// List captured session logs / casts (newest first) for the in-app browser.
@@ -452,6 +472,91 @@ fn evidence_reveal(kind: String, name: String, app: tauri::AppHandle) -> Result<
             .map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct TunnelReq {
+    kind: String,       // "local" | "remote" | "dynamic"
+    bind: String,       // local: "127.0.0.1:8080"; dynamic: the SOCKS bind
+    dest: Option<String>, // local/remote: "10.0.0.1:80"
+    host: String,
+    user: Option<String>,
+    port: Option<u16>,
+    legacy: bool,
+    jump: Option<String>,
+}
+
+/// Open a tracked `ssh -N` forward. Headless (BatchMode) so it uses key/agent
+/// auth and fails fast instead of hanging on a password prompt with no tty.
+#[tauri::command]
+fn tunnel_open(req: TunnelReq, tunnels: State<Tunnels>) -> Result<TunnelInfo, String> {
+    let host = req.host.trim();
+    if host.is_empty() {
+        return Err("host is required".into());
+    }
+    let bind = req.bind.trim();
+    if bind.is_empty() {
+        return Err("bind address/port is required".into());
+    }
+    // The -L/-R/-D argument, also shown in the UI.
+    let (flag, spec) = match req.kind.as_str() {
+        "dynamic" => ("-D", bind.to_string()),
+        "local" | "remote" => {
+            let dest = req.dest.as_deref().map(str::trim).unwrap_or("");
+            if dest.is_empty() {
+                return Err("destination host:port is required".into());
+            }
+            (if req.kind == "local" { "-L" } else { "-R" }, format!("{bind}:{dest}"))
+        }
+        _ => return Err("unknown tunnel kind".into()),
+    };
+
+    let mut cmd = std::process::Command::new(ssh_path());
+    cmd.arg("-N") // no remote command, just the forward
+        .arg("-o").arg("BatchMode=yes")
+        .arg("-o").arg("ExitOnForwardFailure=yes")
+        .arg("-o").arg("ServerAliveInterval=30");
+    if req.legacy {
+        for opt in LEGACY_SSH_OPTS {
+            cmd.arg("-o").arg(opt);
+        }
+    }
+    if let Some(j) = req.jump.as_deref().map(str::trim).filter(|j| !j.is_empty()) {
+        cmd.arg("-J").arg(j);
+    }
+    if let Some(p) = req.port {
+        if p != 22 {
+            cmd.arg("-p").arg(p.to_string());
+        }
+    }
+    cmd.arg(flag).arg(&spec);
+    let target = match req.user.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
+        Some(u) => format!("{u}@{host}"),
+        None => host.to_string(),
+    };
+    cmd.arg(&target);
+
+    let child = cmd.spawn().map_err(|e| e.to_string())?;
+    let id = format!("tnl-{}-{}", stamp(), child.id());
+    let info = TunnelInfo { id: id.clone(), kind: req.kind, spec, target };
+    tunnels.0.lock().unwrap().insert(id, Tunnel { child, info: info.clone() });
+    Ok(info)
+}
+
+/// List live tunnels, reaping any whose `ssh` has exited (e.g. a failed forward
+/// with ExitOnForwardFailure).
+#[tauri::command]
+fn tunnel_list(tunnels: State<Tunnels>) -> Vec<TunnelInfo> {
+    let mut map = tunnels.0.lock().unwrap();
+    map.retain(|_, t| !matches!(t.child.try_wait(), Ok(Some(_))));
+    let mut out: Vec<TunnelInfo> = map.values().map(|t| t.info.clone()).collect();
+    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out
+}
+
+#[tauri::command]
+fn tunnel_close(id: String, tunnels: State<Tunnels>) {
+    tunnels.0.lock().unwrap().remove(&id); // Drop kills the child
 }
 
 #[tauri::command]
@@ -542,6 +647,7 @@ fn main() {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             meta: Arc::new(Mutex::new(HashMap::new())),
         })
+        .manage(Tunnels::default())
         .setup(|app| {
             // The vault's file paths live in the app config dir, only known at
             // runtime — so it's managed here rather than at build time.
@@ -579,6 +685,10 @@ fn main() {
             evidence_list,
             evidence_read,
             evidence_reveal,
+            snapshot_save,
+            tunnel_open,
+            tunnel_list,
+            tunnel_close,
             sftp_list,
             sftp_get,
             sftp_put,

@@ -1276,3 +1276,83 @@ body {
   color: var(--fg);
   font-size: 12px;
 }
+
+/* ---- jump host field ---- */
+#bar .jump {
+  width: 150px;
+  flex-shrink: 1;
+  min-width: 90px;
+}
+
+/* ---- environment colour cue (prod/lab/staging) ---- */
+:root {
+  --env-prod: #c63d1f;
+  --env-lab: #3fa34d;
+  --env-staging: #d99a2b;
+}
+.term.env-prod {
+  box-shadow: inset 0 3px 0 var(--env-prod);
+}
+.term.env-lab {
+  box-shadow: inset 0 3px 0 var(--env-lab);
+}
+.term.env-staging {
+  box-shadow: inset 0 3px 0 var(--env-staging);
+}
+.tab.env-prod {
+  box-shadow: inset 0 -2px 0 var(--env-prod);
+}
+.tab.env-lab {
+  box-shadow: inset 0 -2px 0 var(--env-lab);
+}
+.tab.env-staging {
+  box-shadow: inset 0 -2px 0 var(--env-staging);
+}
+.leaf-env {
+  background: none;
+  border: 1px solid var(--line2);
+  border-radius: 4px;
+  color: var(--fg);
+  cursor: pointer;
+  font-size: 10px;
+  width: 18px;
+  height: 18px;
+  line-height: 1;
+  padding: 0;
+  opacity: 0.6;
+}
+.leaf-env:hover {
+  opacity: 1;
+}
+.leaf-env.env-prod {
+  border-color: var(--env-prod);
+  color: var(--env-prod);
+  opacity: 1;
+}
+.leaf-env.env-lab {
+  border-color: var(--env-lab);
+  color: var(--env-lab);
+  opacity: 1;
+}
+.leaf-env.env-staging {
+  border-color: var(--env-staging);
+  color: var(--env-staging);
+  opacity: 1;
+}
+
+/* ---- tunnel panel inputs + config diff ---- */
+.snip-add #tunBind,
+.snip-add #tunDest {
+  flex: 1;
+  min-width: 0;
+}
+.cfg-add {
+  color: var(--env-lab);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cfg-del {
+  color: var(--env-prod);
+  white-space: pre-wrap;
+  word-break: break-word;
+}

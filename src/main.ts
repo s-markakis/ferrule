@@ -13,6 +13,9 @@ import { initSnippets, openSnippets } from "./snippets";
 import { initMacros, openMacros } from "./macros";
 import { initTriggers, openTriggers, runLine } from "./triggers";
 import { initEvidence, openEvidence } from "./evidence";
+import { initTunnels, openTunnels } from "./tunnels";
+import { initConfigs, openConfigs } from "./configs";
+import type { Env } from "./types";
 import { initBridge, openBridge } from "./bridge";
 import { initCopilot, openCopilot } from "./copilot";
 import type { Workspace } from "./manager";
@@ -118,13 +121,16 @@ window.addEventListener("resize", () => mgr.fitActive());
 
 // --- connect bar -> new tabs ---------------------------------------------
 
+const jumpEl = document.getElementById("jump") as HTMLInputElement;
+
 function connectSsh() {
   const { host, user, port } = parseTarget(targetEl.value);
   if (!host) {
     status("enter user@host");
     return;
   }
-  void mgr.open({ kind: "ssh", host, user, port, legacy: legacyEl.checked });
+  const jump = jumpEl.value.trim() || undefined;
+  void mgr.open({ kind: "ssh", host, user, port, legacy: legacyEl.checked, jump });
 }
 
 function openLocal() {
@@ -190,7 +196,7 @@ async function persist() {
 }
 
 async function openSaved(s: SavedSession) {
-  await mgr.open(savedToSpec(s));
+  await mgr.open(savedToSpec(s), undefined, s.env ?? "");
   if (s.autolog) await mgr.ensureLogging();
 }
 
@@ -241,6 +247,20 @@ function renderTree() {
         void persist();
       });
 
+      // Environment colour cue — cycle none → prod → lab → staging.
+      const envs: Env[] = ["", "prod", "lab", "staging"];
+      const ev = document.createElement("button");
+      ev.className = "leaf-env" + (s.env ? " env-" + s.env : "");
+      ev.textContent = s.env ? s.env[0].toUpperCase() : "○";
+      ev.title = s.env ? `environment: ${s.env}` : "set environment colour";
+      ev.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const i = envs.indexOf(s.env ?? "");
+        s.env = envs[(i + 1) % envs.length];
+        renderTree();
+        void persist();
+      });
+
       const del = document.createElement("button");
       del.className = "leaf-del";
       del.textContent = "×";
@@ -253,6 +273,7 @@ function renderTree() {
       });
 
       row.appendChild(label);
+      row.appendChild(ev);
       row.appendChild(lg);
       row.appendChild(del);
       treeEl.appendChild(row);
@@ -479,6 +500,12 @@ document.addEventListener("keydown", (e) => {
       e.preventDefault();
       mgr.cyclePane();
     }
+  } else if (e.key === "ArrowUp") {
+    e.preventDefault();
+    mgr.jumpPrompt(-1);
+  } else if (e.key === "ArrowDown") {
+    e.preventDefault();
+    mgr.jumpPrompt(1);
   } else if (e.key >= "1" && e.key <= "9") {
     e.preventDefault();
     mgr.activateIndex(Number(e.key) - 1);
@@ -595,6 +622,14 @@ initMacros({
   getDevice: () => mgr.active?.device ?? "unknown",
 });
 initEvidence();
+initTunnels({
+  getActiveSsh: () => {
+    const s = mgr.active;
+    if (!s || s.spec.kind !== "ssh") return null;
+    return { host: s.spec.host, user: s.spec.user, port: s.spec.port, legacy: s.spec.legacy, jump: s.spec.jump };
+  },
+});
+initConfigs({ getSnapshot: () => mgr.activeSnapshot() });
 initBridge();
 
 // Command palette — reuses existing button handlers via .click() to stay DRY;
@@ -619,6 +654,8 @@ function buildCommands(): PaletteCommand[] {
     { title: "Open snippets", run: openSnippets },
     { title: "Open macros (expect/send)", run: openMacros },
     { title: "Open triggers", run: openTriggers },
+    { title: "Open tunnels (port-forward / SOCKS)", run: openTunnels },
+    { title: "Open config snapshots / diff", run: openConfigs },
     { title: "Open logs & casts", run: openEvidence },
     {
       title: mgr.isAutoReconnect ? "Auto-reconnect: ON → turn off" : "Auto-reconnect dropped links",

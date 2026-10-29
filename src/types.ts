@@ -2,8 +2,12 @@
 // command opens it; the frontend never stores secrets here.
 export type Spec =
   | { kind: "local" }
-  | { kind: "ssh"; host: string; user?: string; port?: number; legacy: boolean }
+  | { kind: "ssh"; host: string; user?: string; port?: number; legacy: boolean; jump?: string }
   | { kind: "serial"; path: string; baud: number };
+
+// Visual environment tag for a saved session — a colour cue so you can see at a
+// glance whether the tab in front of you is prod or a lab box.
+export type Env = "prod" | "lab" | "staging" | "";
 
 // Mirrors the Rust SavedSession (sessions.rs) — the TOML tree rows.
 export interface SavedSession {
@@ -14,9 +18,11 @@ export interface SavedSession {
   user?: string;
   port?: number;
   legacy?: boolean;
+  jump?: string; // ssh ProxyJump target (user@host[:port]) — passed as -J
   path?: string;
   baud?: number;
   autolog?: boolean; // start logging automatically when opened from the tree
+  env?: Env; // prod / lab / staging colour cue
 }
 
 // Canonical vault key for an SSH target — the same string whether we're storing
@@ -44,6 +50,7 @@ export function specToSaved(spec: Spec, name: string, folder?: string): SavedSes
     s.user = spec.user;
     s.port = spec.port;
     s.legacy = spec.legacy;
+    s.jump = spec.jump;
   } else if (spec.kind === "serial") {
     s.path = spec.path;
     s.baud = spec.baud;
@@ -80,7 +87,7 @@ export function toCr(text: string): string {
 
 export function savedToSpec(s: SavedSession): Spec {
   if (s.kind === "ssh") {
-    return { kind: "ssh", host: s.host ?? "", user: s.user, port: s.port, legacy: !!s.legacy };
+    return { kind: "ssh", host: s.host ?? "", user: s.user, port: s.port, legacy: !!s.legacy, jump: s.jump };
   }
   if (s.kind === "serial") {
     return { kind: "serial", path: s.path ?? "", baud: s.baud ?? 9600 };

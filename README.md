@@ -73,6 +73,7 @@ release.
   sidebar · **⌘F** scrollback search · **⌘ +/−/0** font zoom.
 - **⌘D** split into two panes (active + another tab, side by side); **⌘↵** moves
   focus to the other pane; the active pane carries a top accent bar.
+- **⌘↑ / ⌘↓** jump to the previous / next device prompt in the scrollback.
 - Tabs: drag to reorder, double-click to rename. Sidebar: drag edge to resize.
 - Toolbar keeps only the five per-session toggles (cast/guard/log/rec/hl); the
   sftp/snippets/macros/triggers/logs/netssh/copilot panels and the
@@ -127,6 +128,22 @@ fine, just slower. Edit the `target-dir` path for your checkout.
 
 ### Beyond the roadmap
 
+- **Jump host / bastion** — a `jump` field (and per-saved-session) maps to ssh's
+  `-J` ProxyJump; comma-separate for multiple hops. The common real-network case
+  (everything behind a bastion) without hand-editing `ssh_config`.
+- **Tunnels (`⌘K → tunnels`)** — local (`-L`), remote (`-R`) and dynamic SOCKS
+  (`-D`) port-forwards that ride the active SSH tab's connection, run as tracked
+  headless `ssh -N` children (key/agent auth, `ExitOnForwardFailure`). A pivot
+  aid for authorized engagements; close from the same panel.
+- **Config snapshots + diff** — snapshot a device tab's scrollback (run
+  `show run` / `/export` first, or via a macro) to the 0700 `configs/` dir, then
+  diff any two snapshots line by line (pick A then B). Reuses device-awareness
+  and the evidence store.
+- **Prompt jump (⌘↑ / ⌘↓)** — jump the scrollback to the previous / next device
+  prompt, using the same prompt detection that drives the device badge.
+- **Environment colour cue** — tag a saved session prod / lab / staging; the pane
+  gets a coloured top bar and the tab a matching underline, so you can see at a
+  glance whether you're typing into production.
 - **Workspace restore** — the open tabs and the split layout are persisted on
   change and restored on next launch (local shells respawn, ssh/serial
   reconnect). Close with nothing open → a fresh local shell.

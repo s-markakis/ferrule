@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Session } from "./session";
-import type { Spec } from "./types";
+import type { Spec, Env } from "./types";
 import { sshKey, toCr } from "./types";
 import type { Device } from "./detect";
 import { deviceShort } from "./detect";
@@ -15,7 +15,7 @@ function newId(): string {
 
 // A persisted workspace: the open tabs and their layout, restored on launch.
 export interface Workspace {
-  tabs: { spec: Spec; title: string }[];
+  tabs: { spec: Spec; title: string; env?: Env }[];
   activeIndex: number;
   split: boolean;
   secondaryIndex: number | null;
@@ -214,6 +214,26 @@ export class SessionManager {
     return this.active;
   }
 
+  // Jump the active terminal to the previous / next prompt (⌘↑ / ⌘↓).
+  jumpPrompt(dir: 1 | -1) {
+    this.active?.jumpPrompt(dir);
+  }
+
+  // Full scrollback of the active tab + a host label, for a config snapshot.
+  activeSnapshot(): { host: string; text: string } | null {
+    const s = this.active;
+    if (!s) return null;
+    const host = s.spec.kind === "ssh" ? s.spec.host : s.title;
+    return { host, text: s.fullText() };
+  }
+
+  // Set the environment colour cue on the active tab, and re-render.
+  setActiveEnv(env: Env) {
+    this.active?.setEnv(env);
+    this.renderTabs();
+    this.changed();
+  }
+
   private restoring = false;
 
   private changed() {
@@ -225,7 +245,7 @@ export class SessionManager {
     const ids = [...this.sessions.keys()];
     const tabs = ids.map((id) => {
       const s = this.sessions.get(id)!;
-      return { spec: s.spec, title: s.title };
+      return { spec: s.spec, title: s.title, env: s.env };
     });
     return {
       tabs,
@@ -241,7 +261,7 @@ export class SessionManager {
     if (!ws.tabs?.length) return 0;
     this.restoring = true;
     try {
-      for (const t of ws.tabs) await this.open(t.spec, t.title);
+      for (const t of ws.tabs) await this.open(t.spec, t.title, t.env ?? "");
       const ids = [...this.sessions.keys()];
       if (ws.split && ws.secondaryIndex != null && ids[ws.secondaryIndex]) {
         this.secondaryId = ids[ws.secondaryIndex];
@@ -310,6 +330,7 @@ export class SessionManager {
           user: spec.user,
           port: spec.port,
           legacy: spec.legacy,
+          jump: spec.jump,
           credId: sshKey(spec), // backend injects a stored password if present
           rows,
           cols,
@@ -323,7 +344,7 @@ export class SessionManager {
     }
   }
 
-  async open(spec: Spec, title?: string) {
+  async open(spec: Spec, title?: string, env: Env = "") {
     const id = newId();
     const s = new Session(id, spec, {
       onInput: (data) => this.handleInput(id, data),
@@ -332,6 +353,7 @@ export class SessionManager {
       onLine: (line) => this.lineHandler?.(id, line),
     });
     if (title) s.title = title;
+    if (env) s.setEnv(env);
     this.sessions.set(id, s);
     void invoke("session_meta", { id, label: s.title }); // label for the control socket
     this.termsEl.appendChild(s.el);
@@ -555,6 +577,7 @@ export class SessionManager {
         (id === this.activeId ? " active" : "") +
         (this.split && id === this.secondaryId ? " pane2" : "") +
         (s.closed ? " closed" : "") +
+        (s.env ? " env-" + s.env : "") +
         (this.broadcasting && member ? " member" : "");
 
       // Drag to reorder.

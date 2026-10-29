@@ -1,9 +1,10 @@
 import { Terminal } from "@xterm/xterm";
+import type { IMarker } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { SearchAddon } from "@xterm/addon-search";
 import { invoke } from "@tauri-apps/api/core";
-import type { Spec } from "./types";
+import type { Spec, Env } from "./types";
 import { specTitle } from "./types";
 import { highlight, isHighlight } from "./highlight";
 import type { Device } from "./detect";
@@ -49,6 +50,9 @@ export class Session {
   private lineBuf = ""; // incomplete trailing line, for onLine
   private expectBuf = ""; // rolling recent output, for macro waitFor
   private waiters: Waiter[] = [];
+  private marks: IMarker[] = []; // prompt lines, for ⌘↑/⌘↓ jump
+  private lastMarkLine = -1;
+  env: Env = "";
   closed = false;
 
   constructor(id: string, spec: Spec, hooks: SessionHooks) {
@@ -197,6 +201,9 @@ export class Session {
     this.device = "unknown";
     this.tail = "";
     this.lineBuf = "";
+    for (const m of this.marks) m.dispose();
+    this.marks = [];
+    this.lastMarkLine = -1;
     this.cancelWaiters();
   }
 
@@ -213,10 +220,56 @@ export class Session {
     this.tail = (this.tail + stripAnsi(text)).slice(-256);
     const line = this.tail.slice(this.tail.lastIndexOf("\n") + 1);
     const d = detectPrompt(line);
-    if (d && d !== this.device) {
-      this.device = d;
-      this.onDevice(d);
+    if (d) {
+      this.markPrompt(); // a prompt == a command boundary worth jumping to
+      if (d !== this.device) {
+        this.device = d;
+        this.onDevice(d);
+      }
     }
+  }
+
+  // Drop a marker at the current prompt line (deduped per line); cap the count
+  // so a long session doesn't accumulate unbounded markers.
+  private markPrompt() {
+    const buf = this.term.buffer.active;
+    const abs = buf.baseY + buf.cursorY;
+    if (abs === this.lastMarkLine) return;
+    this.lastMarkLine = abs;
+    const m = this.term.registerMarker(0);
+    if (m) {
+      this.marks.push(m);
+      if (this.marks.length > 300) this.marks.shift()?.dispose();
+    }
+  }
+
+  // Scroll to the previous (-1) / next (+1) prompt relative to the viewport top.
+  jumpPrompt(dir: 1 | -1) {
+    const top = this.term.buffer.active.viewportY;
+    const lines = this.marks
+      .map((m) => m.line)
+      .filter((l) => l >= 0)
+      .sort((a, b) => a - b);
+    const target = dir < 0 ? [...lines].reverse().find((l) => l < top) : lines.find((l) => l > top);
+    if (target !== undefined) this.term.scrollToLine(target);
+  }
+
+  // The entire scrollback as plain text — a config snapshot source.
+  fullText(): string {
+    const buf = this.term.buffer.active;
+    const out: string[] = [];
+    for (let i = 0; i < buf.length; i++) {
+      const line = buf.getLine(i);
+      if (line) out.push(line.translateToString(true));
+    }
+    return out.join("\n").replace(/\n+$/, "");
+  }
+
+  // Apply the environment colour cue (prod/lab/staging) as a class on the pane.
+  setEnv(env: Env) {
+    this.env = env;
+    this.el.classList.remove("env-prod", "env-lab", "env-staging");
+    if (env) this.el.classList.add("env-" + env);
   }
 
   markClosed() {

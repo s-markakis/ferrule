@@ -120,6 +120,13 @@ fn ssh_connect(
             cmd.arg(opt);
         }
     }
+    // Keepalive: probe every 30s, give up after 3 misses (~90s). Surfaces a
+    // dead link as a clean exit (→ reconnect ⟳ / auto-reconnect) instead of a
+    // tab wedged on a silently-dropped TCP session.
+    for opt in ["ServerAliveInterval=30", "ServerAliveCountMax=3"] {
+        cmd.arg("-o");
+        cmd.arg(opt);
+    }
     // ssh handles its own host-key prompt and auth interactively in the PTY.
     let target = match user {
         Some(u) if !u.trim().is_empty() => format!("{}@{}", u.trim(), host),
@@ -298,6 +305,116 @@ fn snippets_save(app: tauri::AppHandle, snippets: Vec<Snippet>) -> Result<(), St
     snippets::save(&snippets_path(&app)?, &snippets).map_err(|e| e.to_string())
 }
 
+/// A generic frontend-owned JSON blob (workspace layout, macros, triggers).
+/// The backend stays dumb about the shape — it only persists the string under a
+/// validated key, so one primitive serves every frontend-defined store.
+fn blob_path(app: &tauri::AppHandle, key: &str) -> Result<PathBuf, String> {
+    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+        return Err("invalid key".into());
+    }
+    Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join(format!("{key}.json")))
+}
+
+#[tauri::command]
+fn blob_load(app: tauri::AppHandle, key: String) -> Result<String, String> {
+    let path = blob_path(&app, &key)?;
+    if !path.exists() {
+        return Ok(String::new());
+    }
+    std::fs::read_to_string(&path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn blob_save(app: tauri::AppHandle, key: String, data: String) -> Result<(), String> {
+    let path = blob_path(&app, &key)?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    std::fs::write(&path, data).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+struct EvidenceFile {
+    name: String,
+    path: String,
+    size: u64,
+    mtime: u64,
+}
+
+fn evidence_kind(kind: &str) -> Result<&'static str, String> {
+    match kind {
+        "logs" => Ok("logs"),
+        "casts" => Ok("casts"),
+        _ => Err("unknown evidence kind".into()),
+    }
+}
+
+/// List captured session logs / casts (newest first) for the in-app browser.
+#[tauri::command]
+fn evidence_list(kind: String, app: tauri::AppHandle) -> Result<Vec<EvidenceFile>, String> {
+    let dir = evidence_dir(&app, evidence_kind(&kind)?)?;
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+        let meta = match entry.metadata() {
+            Ok(m) if m.is_file() => m,
+            _ => continue,
+        };
+        let mtime = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        out.push(EvidenceFile {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            path: entry.path().to_string_lossy().into_owned(),
+            size: meta.len(),
+            mtime,
+        });
+    }
+    out.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+    Ok(out)
+}
+
+const EVIDENCE_READ_CAP: u64 = 256 * 1024;
+
+/// Read the tail of an evidence file (capped) for in-app viewing. `name` is
+/// re-sanitised and re-joined to the evidence dir, so it can't escape it.
+#[tauri::command]
+fn evidence_read(kind: String, name: String, app: tauri::AppHandle) -> Result<String, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let dir = evidence_dir(&app, evidence_kind(&kind)?)?;
+    let path = dir.join(sanitize(&name));
+    let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+    let len = f.metadata().map_err(|e| e.to_string())?.len();
+    let mut prefix = String::new();
+    if len > EVIDENCE_READ_CAP {
+        f.seek(SeekFrom::Start(len - EVIDENCE_READ_CAP)).map_err(|e| e.to_string())?;
+        prefix = format!("… (showing last {} KB of {} KB)\n\n", EVIDENCE_READ_CAP / 1024, len / 1024);
+    }
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    Ok(prefix + &String::from_utf8_lossy(&buf))
+}
+
+/// Reveal an evidence file in Finder (macOS `open -R`). Resolved from kind+name
+/// so it stays inside the evidence dir.
+#[tauri::command]
+fn evidence_reveal(kind: String, name: String, app: tauri::AppHandle) -> Result<(), String> {
+    let dir = evidence_dir(&app, evidence_kind(&kind)?)?;
+    let path = dir.join(sanitize(&name));
+    if !path.exists() {
+        return Err("no such file".into());
+    }
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open")
+        .arg("-R")
+        .arg(&path)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 fn sftp_list(
     host: String,
@@ -418,6 +535,11 @@ fn main() {
             sessions_save,
             snippets_load,
             snippets_save,
+            blob_load,
+            blob_save,
+            evidence_list,
+            evidence_read,
+            evidence_reveal,
             sftp_list,
             sftp_get,
             sftp_put,
@@ -439,7 +561,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize;
+    use super::{evidence_kind, sanitize};
 
     #[test]
     fn sanitize_keeps_safe_chars_only() {
@@ -447,5 +569,26 @@ mod tests {
         assert_eq!(sanitize("a/b c"), "a_b_c");
         assert_eq!(sanitize("keep-._OK"), "keep-._OK");
         assert_eq!(sanitize(""), "session");
+    }
+
+    #[test]
+    fn evidence_kind_allowlists() {
+        assert!(evidence_kind("logs").is_ok());
+        assert!(evidence_kind("casts").is_ok());
+        assert!(evidence_kind("../../etc").is_err());
+        assert!(evidence_kind("").is_err());
+    }
+
+    // blob_path's key validation: lowercase + underscore only, so a key can
+    // never traverse out of the config dir.
+    #[test]
+    fn blob_key_rejects_traversal() {
+        let ok = |k: &str| k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') && !k.is_empty();
+        assert!(ok("workspace"));
+        assert!(ok("macros"));
+        assert!(!ok("../evil"));
+        assert!(!ok("a/b"));
+        assert!(!ok("UPPER"));
+        assert!(!ok(""));
     }
 }

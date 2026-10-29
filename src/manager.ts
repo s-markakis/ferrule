@@ -13,6 +13,14 @@ function newId(): string {
   }
 }
 
+// A persisted workspace: the open tabs and their layout, restored on launch.
+export interface Workspace {
+  tabs: { spec: Spec; title: string }[];
+  activeIndex: number;
+  split: boolean;
+  secondaryIndex: number | null;
+}
+
 // A multi-line paste awaiting the user's confirmation.
 export interface PasteRequest {
   text: string;
@@ -35,6 +43,14 @@ export class SessionManager {
   private split = false; // two panes side by side
   private secondaryId: string | null = null; // the second pane in split mode
   private guard = true; // paste-guard: confirm multi-line pastes
+  private autoReconnect = false; // re-spawn ssh/serial tabs that drop
+  private reconnectAttempts = new Map<string, number>(); // id -> tries since last data
+
+  // Fired on each complete output line (the manager runs triggers on it).
+  lineHandler?: (id: string, line: string) => void;
+  // Fired after a structural change (open/close/rename/reorder/split/active),
+  // so the host can persist the workspace layout.
+  onChange?: () => void;
 
   constructor(
     private readonly termsEl: HTMLElement,
@@ -80,6 +96,7 @@ export class SessionManager {
     void invoke("session_meta", { id, label: s.title });
     this.renderTabs();
     if (id === this.activeId) this.onActiveChange(s);
+    this.changed();
   }
 
   // Move tab `fromId` to the position of `toId` (drag reorder). Map keeps
@@ -94,6 +111,7 @@ export class SessionManager {
     entries.splice(to, 0, moved);
     this.sessions = new Map(entries);
     this.renderTabs();
+    this.changed();
   }
 
   // Keystrokes from a tab: fan out to the whole group when broadcasting and the
@@ -151,12 +169,91 @@ export class SessionManager {
   }
 
   route(id: string, data: Uint8Array) {
-    this.sessions.get(id)?.write(data);
+    const s = this.sessions.get(id);
+    if (!s) return;
+    // Bytes flowing means the link is up — reset the reconnect backoff.
+    if (this.reconnectAttempts.has(id)) this.reconnectAttempts.delete(id);
+    s.write(data);
   }
 
+  private static readonly MAX_RECONNECT = 5;
+
   markClosed(id: string) {
-    this.sessions.get(id)?.markClosed();
+    const s = this.sessions.get(id);
+    if (!s) return;
+    s.markClosed();
     this.renderTabs();
+    // Auto-reconnect dropped remote links (never a local shell — its exit is
+    // intentional). Linear backoff, capped, reset once data flows again.
+    if (this.autoReconnect && s.spec.kind !== "local") {
+      const n = (this.reconnectAttempts.get(id) ?? 0) + 1;
+      if (n > SessionManager.MAX_RECONNECT) {
+        s.term.write("\r\n\x1b[31m[auto-reconnect gave up after " + SessionManager.MAX_RECONNECT + " tries]\x1b[0m\r\n");
+        return;
+      }
+      this.reconnectAttempts.set(id, n);
+      const delay = n * 3000;
+      s.term.write(`\r\n\x1b[2m[auto-reconnect in ${delay / 1000}s… (${n}/${SessionManager.MAX_RECONNECT})]\x1b[0m\r\n`);
+      setTimeout(() => {
+        if (this.sessions.get(id)?.closed) void this.reconnect(id);
+      }, delay);
+    }
+  }
+
+  setAutoReconnect(on: boolean): boolean {
+    this.autoReconnect = on;
+    return this.autoReconnect;
+  }
+
+  get isAutoReconnect(): boolean {
+    return this.autoReconnect;
+  }
+
+  // The active session, for the macro runner's expect/send loop.
+  activeSession(): Session | null {
+    return this.active;
+  }
+
+  private restoring = false;
+
+  private changed() {
+    if (!this.restoring) this.onChange?.();
+  }
+
+  // Serialize the open tabs + layout for workspace restore on next launch.
+  snapshot(): Workspace {
+    const ids = [...this.sessions.keys()];
+    const tabs = ids.map((id) => {
+      const s = this.sessions.get(id)!;
+      return { spec: s.spec, title: s.title };
+    });
+    return {
+      tabs,
+      activeIndex: this.activeId ? ids.indexOf(this.activeId) : -1,
+      split: this.split,
+      secondaryIndex: this.secondaryId ? ids.indexOf(this.secondaryId) : null,
+    };
+  }
+
+  // Reopen the tabs a previous session left behind. Local shells respawn; ssh/
+  // serial reconnect (same as hitting ⟳). Returns the number restored.
+  async restore(ws: Workspace): Promise<number> {
+    if (!ws.tabs?.length) return 0;
+    this.restoring = true;
+    try {
+      for (const t of ws.tabs) await this.open(t.spec, t.title);
+      const ids = [...this.sessions.keys()];
+      if (ws.split && ws.secondaryIndex != null && ids[ws.secondaryIndex]) {
+        this.secondaryId = ids[ws.secondaryIndex];
+        this.split = true;
+      }
+      const act = ws.activeIndex >= 0 ? ids[ws.activeIndex] : ids[ids.length - 1];
+      if (act) this.activate(act);
+      this.layout();
+    } finally {
+      this.restoring = false;
+    }
+    return ws.tabs.length;
   }
 
   setGuard(on: boolean) {
@@ -226,19 +323,22 @@ export class SessionManager {
     }
   }
 
-  async open(spec: Spec) {
+  async open(spec: Spec, title?: string) {
     const id = newId();
     const s = new Session(id, spec, {
       onInput: (data) => this.handleInput(id, data),
       onPaste: (text) => this.paste(id, text),
       onDevice: () => this.onDeviceDetected(id),
+      onLine: (line) => this.lineHandler?.(id, line),
     });
+    if (title) s.title = title;
     this.sessions.set(id, s);
     void invoke("session_meta", { id, label: s.title }); // label for the control socket
     this.termsEl.appendChild(s.el);
     this.activate(id); // display it so fit() measures the real size
     await this.spawnBackend(s);
     s.focus();
+    this.changed();
   }
 
   async reconnect(id: string) {
@@ -261,6 +361,12 @@ export class SessionManager {
   sendToActive(text: string) {
     const s = this.active;
     if (s) this.paste(s.id, text);
+  }
+
+  // Write raw text straight to the active tab (no guard, no broadcast) — the
+  // macro runner's per-step send, which is deliberate and unattended.
+  sendRawActive(text: string) {
+    if (this.activeId) void invoke("pty_write", { id: this.activeId, data: text });
   }
 
   // Copilot context: the current selection if any, else recent scrollback.
@@ -340,6 +446,7 @@ export class SessionManager {
     }
     this.layout();
     this.renderTabs();
+    this.changed();
     return this.split;
   }
 
@@ -355,6 +462,7 @@ export class SessionManager {
     s.focus();
     this.renderTabs();
     this.onActiveChange(s);
+    this.changed();
   }
 
   async close(id: string) {
@@ -387,6 +495,8 @@ export class SessionManager {
     // Drop a secondary that no longer exists and re-apply the layout.
     if (this.secondaryId && !this.sessions.has(this.secondaryId)) this.secondaryId = null;
     this.layout();
+    this.reconnectAttempts.delete(id);
+    this.changed();
   }
 
   fitActive() {

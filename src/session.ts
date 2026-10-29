@@ -18,6 +18,16 @@ export interface SessionHooks {
   onPaste: (text: string) => void;
   // The detected device type changed.
   onDevice: (device: Device) => void;
+  // A complete line of output (ANSI stripped) — the manager runs triggers on it.
+  onLine?: (line: string) => void;
+}
+
+// A pending expect() from a running macro: resolves when the accumulated recent
+// output matches `re`, or on timeout.
+interface Waiter {
+  re: RegExp;
+  resolve: (matched: boolean) => void;
+  timer: ReturnType<typeof setTimeout>;
 }
 
 // One live tab: its own xterm instance in its own container div. The manager
@@ -33,8 +43,12 @@ export class Session {
   private readonly fit: FitAddon;
   private readonly search: SearchAddon;
   private readonly onDevice: (device: Device) => void;
+  private readonly onLine?: (line: string) => void;
   private readonly decoder = new TextDecoder();
   private tail = "";
+  private lineBuf = ""; // incomplete trailing line, for onLine
+  private expectBuf = ""; // rolling recent output, for macro waitFor
+  private waiters: Waiter[] = [];
   closed = false;
 
   constructor(id: string, spec: Spec, hooks: SessionHooks) {
@@ -42,6 +56,7 @@ export class Session {
     this.spec = spec;
     this.title = specTitle(spec);
     this.onDevice = hooks.onDevice;
+    this.onLine = hooks.onLine;
 
     this.el = document.createElement("div");
     this.el.className = "term";
@@ -101,6 +116,44 @@ export class Session {
     const text = this.decoder.decode(bytes, { stream: true });
     this.term.write(isHighlight() ? highlight(text) : text);
     this.sniff(text);
+    this.feedLines(stripAnsi(text));
+  }
+
+  // Accumulate stripped output: emit each complete line to onLine (triggers),
+  // and feed a rolling window to any macro waiters.
+  private feedLines(clean: string) {
+    if (this.waiters.length) {
+      this.expectBuf = (this.expectBuf + clean).slice(-8192);
+      this.waiters = this.waiters.filter((w) => {
+        w.re.lastIndex = 0;
+        if (!w.re.test(this.expectBuf)) return true;
+        clearTimeout(w.timer);
+        w.resolve(true);
+        return false;
+      });
+    }
+    if (!this.onLine) return;
+    this.lineBuf += clean;
+    let nl: number;
+    while ((nl = this.lineBuf.indexOf("\n")) >= 0) {
+      const line = this.lineBuf.slice(0, nl).replace(/\r$/, "");
+      this.lineBuf = this.lineBuf.slice(nl + 1);
+      if (line) this.onLine(line);
+    }
+    if (this.lineBuf.length > 4096) this.lineBuf = this.lineBuf.slice(-4096);
+  }
+
+  // Resolve true when recent output matches `re`, false on timeout. Used by the
+  // macro runner to gate each step on the device's prompt/response.
+  waitFor(re: RegExp, timeoutMs: number): Promise<boolean> {
+    this.expectBuf = "";
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        this.waiters = this.waiters.filter((x) => x.resolve !== resolve);
+        resolve(false);
+      }, timeoutMs);
+      this.waiters.push({ re, resolve, timer });
+    });
   }
 
   applyTheme() {
@@ -143,6 +196,17 @@ export class Session {
     this.closed = false;
     this.device = "unknown";
     this.tail = "";
+    this.lineBuf = "";
+    this.cancelWaiters();
+  }
+
+  // Resolve any pending macro waiters as failed (session gone / reconnecting).
+  cancelWaiters() {
+    for (const w of this.waiters) {
+      clearTimeout(w.timer);
+      w.resolve(false);
+    }
+    this.waiters = [];
   }
 
   private sniff(text: string) {
@@ -174,6 +238,7 @@ export class Session {
   }
 
   dispose() {
+    this.cancelWaiters();
     this.term.dispose();
     this.el.remove();
   }

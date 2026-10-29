@@ -846,7 +846,9 @@ body {
   display: flex;
   gap: 8px;
 }
-.snip-add #snipName {
+.snip-add #snipName,
+.snip-add #macroName,
+.snip-add #trigPattern {
   flex: 1;
   min-width: 0;
 }
@@ -1221,4 +1223,56 @@ body {
 }
 .tab.pane2 .tab-label {
   color: var(--accent);
+}
+
+/* ---- logs & casts browser ---- */
+.ev-box {
+  width: min(820px, 94vw);
+  height: 74vh;
+}
+.ev-tabs {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: auto;
+}
+.ev-tabs button {
+  background: var(--line);
+  color: var(--fg);
+  border: 1px solid var(--line2);
+  border-radius: 5px;
+  padding: 3px 10px;
+  font: inherit;
+  cursor: pointer;
+}
+.ev-tabs button.active {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.ev-body {
+  flex: 1;
+  display: flex;
+  gap: 8px;
+  min-height: 0;
+}
+.ev-list {
+  width: 300px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+}
+.ev-view {
+  flex: 1;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--fg);
+  font-size: 12px;
 }

@@ -10,8 +10,12 @@ import { toggleHighlight } from "./highlight";
 import { deviceLabel, isNetworkDevice } from "./detect";
 import { initSftp, openSftp } from "./sftp";
 import { initSnippets, openSnippets } from "./snippets";
+import { initMacros, openMacros } from "./macros";
+import { initTriggers, openTriggers, runLine } from "./triggers";
+import { initEvidence, openEvidence } from "./evidence";
 import { initBridge, openBridge } from "./bridge";
 import { initCopilot, openCopilot } from "./copilot";
+import type { Workspace } from "./manager";
 import type { PaletteCommand } from "./palette";
 import { initPalette, openPalette } from "./palette";
 import { initialDark, setTheme } from "./theme";
@@ -539,12 +543,58 @@ credPassEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") void setCred();
 });
 
+// --- triggers + workspace restore ----------------------------------------
+
+// Output-line triggers: fire alerts / stop a runaway broadcast.
+mgr.lineHandler = (id, line) => {
+  const s = mgr.list().find((t) => t.id === id);
+  runLine(s?.title ?? id, line);
+};
+initTriggers({
+  notify: (msg) => status(msg),
+  stopBroadcast: () => {
+    if (mgr.isBroadcasting) castBtn.click();
+  },
+});
+
+// Persist the open tabs + layout (debounced) so the next launch restores them.
+let wsTimer: ReturnType<typeof setTimeout> | undefined;
+mgr.onChange = () => {
+  clearTimeout(wsTimer);
+  wsTimer = setTimeout(() => {
+    void invoke("blob_save", { key: "workspace", data: JSON.stringify(mgr.snapshot()) });
+  }, 500);
+};
+
+async function restoreWorkspace(): Promise<boolean> {
+  try {
+    const raw = await invoke<string>("blob_load", { key: "workspace" });
+    if (!raw) return false;
+    const ws = JSON.parse(raw) as Workspace;
+    const n = await mgr.restore(ws);
+    if (n > 0) {
+      status(`restored ${n} tab${n === 1 ? "" : "s"}`);
+      updateInfo();
+      return true;
+    }
+  } catch {
+    /* corrupt / absent workspace — fall back to a fresh local shell */
+  }
+  return false;
+}
+
 // Boot: wire SFTP + snippets, list ports, load the tree, check the vault.
 initSftp();
 initSnippets(
   (text) => mgr.sendToActive(text),
   () => mgr.active?.device ?? "unknown"
 );
+initMacros({
+  getActive: () => mgr.activeSession(),
+  sendRaw: (text) => mgr.sendRawActive(text),
+  getDevice: () => mgr.active?.device ?? "unknown",
+});
+initEvidence();
 initBridge();
 
 // Command palette — reuses existing button handlers via .click() to stay DRY;
@@ -567,6 +617,13 @@ function buildCommands(): PaletteCommand[] {
     { title: "Toggle light / dark", run: () => clickBtn("theme") },
     { title: "Open SFTP browser", run: doSftp },
     { title: "Open snippets", run: openSnippets },
+    { title: "Open macros (expect/send)", run: openMacros },
+    { title: "Open triggers", run: openTriggers },
+    { title: "Open logs & casts", run: openEvidence },
+    {
+      title: mgr.isAutoReconnect ? "Auto-reconnect: ON → turn off" : "Auto-reconnect dropped links",
+      run: () => status(mgr.setAutoReconnect(!mgr.isAutoReconnect) ? "auto-reconnect ON" : "auto-reconnect off"),
+    },
     { title: "Open netssh console", run: openBridge },
     { title: "Open copilot (ai)", run: openCopilot },
     { title: "Save active session to tree (★)", run: () => clickBtn("save") },
@@ -590,4 +647,7 @@ initCopilot({
 void rescanPorts();
 void loadTree();
 void refreshVault();
-openLocal();
+// Restore last session's tabs; if there were none, start a fresh local shell.
+void restoreWorkspace().then((restored) => {
+  if (!restored) openLocal();
+});

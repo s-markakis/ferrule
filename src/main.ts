@@ -466,6 +466,15 @@ document.addEventListener("keydown", (e) => {
   } else if (e.key === "b") {
     e.preventDefault();
     toggleSidebar();
+  } else if (e.key === "d") {
+    e.preventDefault();
+    status(mgr.toggleSplit() ? "split: two panes" : "single pane");
+  } else if (e.key === "Enter") {
+    // ⌘↵ swaps the panes / cycles focus in split (handy without the mouse).
+    if (mgr.isSplit) {
+      e.preventDefault();
+      mgr.cyclePane();
+    }
   } else if (e.key >= "1" && e.key <= "9") {
     e.preventDefault();
     mgr.activateIndex(Number(e.key) - 1);
@@ -553,6 +562,7 @@ function buildCommands(): PaletteCommand[] {
     { title: "Toggle paste-guard", run: () => clickBtn("guard") },
     { title: "Toggle logging (active tab)", run: () => clickBtn("log") },
     { title: "Toggle recording (active tab)", run: () => clickBtn("rec") },
+    { title: "Toggle split pane", hint: "⌘D", run: () => mgr.toggleSplit() },
     { title: "Toggle keyword highlight", run: () => clickBtn("hl") },
     { title: "Toggle light / dark", run: () => clickBtn("theme") },
     { title: "Open SFTP browser", run: doSftp },

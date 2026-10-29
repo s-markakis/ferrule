@@ -53,6 +53,8 @@ npm run tauri build    # produces target/release/bundle/macos/ferrule.app
   switch tab, open a saved session) fuzzy-filtered from one place.
 - **⌘T** new local tab · **⌘W** close tab · **⌘1–9** switch tab · **⌘B** toggle
   sidebar · **⌘F** scrollback search · **⌘ +/−/0** font zoom.
+- **⌘D** split into two panes (active + another tab, side by side); **⌘↵** moves
+  focus to the other pane; the active pane carries a top accent bar.
 - Tabs: drag to reorder, double-click to rename. Sidebar: drag edge to resize.
 - Toolbar keeps only the five per-session toggles (cast/guard/log/rec/hl); the
   sftp/snippets/netssh/copilot panels live in the palette. A bottom status bar

@@ -32,6 +32,8 @@ export class SessionManager {
   private logging = new Set<string>(); // tabs currently logging
   private recording = new Set<string>(); // tabs recording an asciinema cast
   private dragId: string | null = null; // tab being dragged
+  private split = false; // two panes side by side
+  private secondaryId: string | null = null; // the second pane in split mode
   private guard = true; // paste-guard: confirm multi-line pastes
 
   constructor(
@@ -294,14 +296,62 @@ export class SessionManager {
     this.active?.clearSearch();
   }
 
+  // Which sessions are on screen: the active one, plus the secondary in split.
+  private visibleIds(): string[] {
+    if (this.split && this.secondaryId && this.sessions.has(this.secondaryId)) {
+      return this.activeId ? [this.activeId, this.secondaryId] : [this.secondaryId];
+    }
+    return this.activeId ? [this.activeId] : [];
+  }
+
+  // Apply the current layout: show the visible panes (flex side-by-side when
+  // split), hide the rest, and fit each shown terminal.
+  private layout() {
+    const vis = this.visibleIds();
+    const paned = vis.length > 1;
+    this.termsEl.classList.toggle("split", paned);
+    for (const [id, s] of this.sessions) {
+      const show = vis.includes(id);
+      s.el.style.display = show ? "block" : "none";
+      s.el.classList.toggle("pane", paned && show);
+      s.el.classList.toggle("pane-active", paned && id === this.activeId);
+    }
+    for (const id of vis) this.sessions.get(id)?.fitResize();
+  }
+
+  get isSplit(): boolean {
+    return this.split && !!this.secondaryId;
+  }
+
+  // Move focus to the other pane (swaps active ↔ secondary).
+  cyclePane() {
+    if (this.isSplit && this.secondaryId) this.activate(this.secondaryId);
+  }
+
+  toggleSplit(): boolean {
+    if (!this.split) {
+      const other = [...this.sessions.keys()].find((id) => id !== this.activeId);
+      if (!other) return false; // need a second tab to split with
+      this.split = true;
+      this.secondaryId = other;
+    } else {
+      this.split = false;
+      this.secondaryId = null;
+    }
+    this.layout();
+    this.renderTabs();
+    return this.split;
+  }
+
   activate(id: string) {
     if (!this.sessions.has(id)) return;
-    this.activeId = id;
-    for (const [sid, s] of this.sessions) {
-      s.el.style.display = sid === id ? "block" : "none";
+    // In split, activating the secondary pane's tab swaps the two.
+    if (this.split && id === this.secondaryId) {
+      this.secondaryId = this.activeId;
     }
+    this.activeId = id;
+    this.layout();
     const s = this.sessions.get(id)!;
-    s.fitResize();
     s.focus();
     this.renderTabs();
     this.onActiveChange(s);
@@ -320,6 +370,7 @@ export class SessionManager {
     this.group.delete(id);
     this.logging.delete(id); // the dropped Transport closes its own log file
     this.recording.delete(id);
+    if (id === this.secondaryId) this.secondaryId = null;
 
     if (this.activeId === id) {
       const next = [...this.sessions.keys()].pop() ?? null;
@@ -333,10 +384,13 @@ export class SessionManager {
     } else {
       this.renderTabs();
     }
+    // Drop a secondary that no longer exists and re-apply the layout.
+    if (this.secondaryId && !this.sessions.has(this.secondaryId)) this.secondaryId = null;
+    this.layout();
   }
 
   fitActive() {
-    this.active?.fitResize();
+    for (const id of this.visibleIds()) this.sessions.get(id)?.fitResize();
   }
 
   isLogging(id: string): boolean {
@@ -389,6 +443,7 @@ export class SessionManager {
       tab.className =
         "tab" +
         (id === this.activeId ? " active" : "") +
+        (this.split && id === this.secondaryId ? " pane2" : "") +
         (s.closed ? " closed" : "") +
         (this.broadcasting && member ? " member" : "");
 

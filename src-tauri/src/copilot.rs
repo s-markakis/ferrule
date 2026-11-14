@@ -58,7 +58,9 @@ fn is_loopback(url: &str) -> bool {
         hostport.rsplit_once(':').map_or(hostport, |(h, _)| h)
     };
     host.eq_ignore_ascii_case("localhost")
-        || host.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
 }
 
 fn check_endpoint(url: &str, allow_remote: bool) -> Result<()> {
@@ -72,7 +74,12 @@ fn check_endpoint(url: &str, allow_remote: bool) -> Result<()> {
 }
 
 #[tauri::command(async)]
-pub fn copilot_ask(mode: String, device: String, context: String, question: String) -> Result<String, String> {
+pub fn copilot_ask(
+    mode: String,
+    device: String,
+    context: String,
+    question: String,
+) -> Result<String, String> {
     ask(&mode, &device, &context, &question).map_err(|e| e.to_string())
 }
 
@@ -81,11 +88,22 @@ fn ask(mode: &str, device: &str, context: &str, question: &str) -> Result<String
         "{}\n\n[task] {}\n\n[terminal context]\n{}\n\n[request]\n{}",
         device_hint(device),
         task(mode),
-        if context.trim().is_empty() { "(none)" } else { context },
-        if question.trim().is_empty() { "(none)" } else { question },
+        if context.trim().is_empty() {
+            "(none)"
+        } else {
+            context
+        },
+        if question.trim().is_empty() {
+            "(none)"
+        } else {
+            question
+        },
     );
     let url = format!("{}/chat/completions", base_url().trim_end_matches('/'));
-    check_endpoint(&url, std::env::var("GOLEM_ALLOW_REMOTE").is_ok_and(|v| v == "1"))?;
+    check_endpoint(
+        &url,
+        std::env::var("GOLEM_ALLOW_REMOTE").is_ok_and(|v| v == "1"),
+    )?;
     let agent = ureq::builder().timeout(Duration::from_secs(180)).build();
 
     let resp: Value = agent

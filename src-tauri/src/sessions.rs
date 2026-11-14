@@ -79,14 +79,24 @@ mod tests {
         let path = dir.join("sessions.toml");
         let items = vec![
             SavedSession {
-                name: "core".into(), folder: Some("villa".into()), kind: "ssh".into(),
-                host: Some("10.0.0.1".into()), user: Some("admin".into()), port: Some(22),
-                legacy: true, autolog: true, jump: Some("ops@bastion".into()),
-                env: Some("prod".into()), ..Default::default()
+                name: "core".into(),
+                folder: Some("villa".into()),
+                kind: "ssh".into(),
+                host: Some("10.0.0.1".into()),
+                user: Some("admin".into()),
+                port: Some(22),
+                legacy: true,
+                autolog: true,
+                jump: Some("ops@bastion".into()),
+                env: Some("prod".into()),
+                ..Default::default()
             },
             SavedSession {
-                name: "con".into(), kind: "serial".into(),
-                path: Some("/dev/cu.usb".into()), baud: Some(9600), ..Default::default()
+                name: "con".into(),
+                kind: "serial".into(),
+                path: Some("/dev/cu.usb".into()),
+                baud: Some(9600),
+                ..Default::default()
             },
         ];
         save(&path, &items).unwrap();

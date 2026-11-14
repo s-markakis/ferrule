@@ -46,7 +46,11 @@ pub struct TunnelInfo {
 enum Carrier {
     Child(Child),
     /// Forward held by a tab's ssh master; these args cancel it.
-    Mux { ssh: String, ctl: PathBuf, cancel: Vec<String> },
+    Mux {
+        ssh: String,
+        ctl: PathBuf,
+        cancel: Vec<String>,
+    },
 }
 
 pub struct Tunnel {
@@ -88,13 +92,17 @@ impl Tunnel {
 
 /// The `-L`/`-R`/`-D` flag and its argument for a request.
 fn forward_spec(req: &TunnelReq) -> Result<(&'static str, String), String> {
-    let bind = check_endpoint(&req.bind).map_err(|_| "bind address/port is required".to_string())?;
+    let bind =
+        check_endpoint(&req.bind).map_err(|_| "bind address/port is required".to_string())?;
     match req.kind.as_str() {
         "dynamic" => Ok(("-D", bind.to_string())),
         "local" | "remote" => {
             let dest = check_endpoint(req.dest.as_deref().unwrap_or(""))
                 .map_err(|_| "destination host:port is required".to_string())?;
-            Ok((if req.kind == "local" { "-L" } else { "-R" }, format!("{bind}:{dest}")))
+            Ok((
+                if req.kind == "local" { "-L" } else { "-R" },
+                format!("{bind}:{dest}"),
+            ))
         }
         _ => Err("unknown tunnel kind".into()),
     }
@@ -104,7 +112,13 @@ fn forward_spec(req: &TunnelReq) -> Result<(&'static str, String), String> {
 pub struct Tunnels(Mutex<HashMap<String, Tunnel>>);
 
 impl Tunnels {
-    pub fn open(&self, ssh: &str, req: &TunnelReq, ctl: Option<PathBuf>, stamp: &str) -> Result<TunnelInfo, String> {
+    pub fn open(
+        &self,
+        ssh: &str,
+        req: &TunnelReq,
+        ctl: Option<PathBuf>,
+        stamp: &str,
+    ) -> Result<TunnelInfo, String> {
         let (flag, spec) = forward_spec(req)?;
         let target = Target {
             host: &req.host,
@@ -133,10 +147,21 @@ impl Tunnels {
                 return Err(format!("forward refused: {}", msg.trim()));
             }
             let cancel = ctl_args("cancel")?;
-            (Carrier::Mux { ssh: ssh.to_string(), ctl, cancel }, "mux")
+            (
+                Carrier::Mux {
+                    ssh: ssh.to_string(),
+                    ctl,
+                    cancel,
+                },
+                "mux",
+            )
         } else {
             let mut a: Vec<String> = vec!["-N".into()]; // no remote command, just the forward
-            for o in ["BatchMode=yes", "ExitOnForwardFailure=yes", "ServerAliveInterval=30"] {
+            for o in [
+                "BatchMode=yes",
+                "ExitOnForwardFailure=yes",
+                "ServerAliveInterval=30",
+            ] {
                 a.push("-o".into());
                 a.push(o.into());
             }
@@ -159,7 +184,13 @@ impl Tunnels {
             target: dest,
             shared: matches!(carrier, Carrier::Mux { .. }),
         };
-        map.insert(id, Tunnel { carrier, info: info.clone() });
+        map.insert(
+            id,
+            Tunnel {
+                carrier,
+                info: info.clone(),
+            },
+        );
         Ok(info)
     }
 
@@ -204,8 +235,16 @@ mod tests {
             forward_spec(&req("local", "127.0.0.1:8080", Some("10.0.0.1:80"))).unwrap(),
             ("-L", "127.0.0.1:8080:10.0.0.1:80".to_string())
         );
-        assert_eq!(forward_spec(&req("remote", "9000", Some("localhost:22"))).unwrap().0, "-R");
-        assert_eq!(forward_spec(&req("dynamic", "1080", None)).unwrap(), ("-D", "1080".to_string()));
+        assert_eq!(
+            forward_spec(&req("remote", "9000", Some("localhost:22")))
+                .unwrap()
+                .0,
+            "-R"
+        );
+        assert_eq!(
+            forward_spec(&req("dynamic", "1080", None)).unwrap(),
+            ("-D", "1080".to_string())
+        );
     }
 
     #[test]

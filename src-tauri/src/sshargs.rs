@@ -83,7 +83,10 @@ pub fn check_jump(jump: &str) -> Result<&str, String> {
         return Err(format!("invalid jump host: {j:?}"));
     }
     for hop in j.split(',') {
-        let host_part = hop.rsplit_once('@').map(|(u, h)| (Some(u), h)).unwrap_or((None, hop));
+        let host_part = hop
+            .rsplit_once('@')
+            .map(|(u, h)| (Some(u), h))
+            .unwrap_or((None, hop));
         if let Some(u) = host_part.0 {
             check_user(u).map_err(|_| format!("invalid jump host: {hop:?}"))?;
         }
@@ -96,8 +99,9 @@ pub fn check_jump(jump: &str) -> Result<&str, String> {
 pub fn check_endpoint(s: &str) -> Result<&str, String> {
     let e = s.trim();
     let ok = !e.is_empty()
-        && e.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']' | '*' | '/'));
+        && e.chars().all(|c| {
+            c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '[' | ']' | '*' | '/')
+        });
     if !ok || e.starts_with('-') {
         return Err(format!("invalid address: {e:?}"));
     }
@@ -167,7 +171,11 @@ impl Target<'_> {
 #[cfg(unix)]
 pub fn control_path(tab_id: &str) -> Option<PathBuf> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
-    let name: String = tab_id.chars().filter(char::is_ascii_alphanumeric).take(16).collect();
+    let name: String = tab_id
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .take(16)
+        .collect();
     if name.is_empty() {
         return None;
     }
@@ -192,12 +200,27 @@ mod tests {
     use super::*;
 
     fn t<'a>(host: &'a str, user: Option<&'a str>, jump: Option<&'a str>) -> Target<'a> {
-        Target { host, user, port: Some(2222), legacy: false, jump }
+        Target {
+            host,
+            user,
+            port: Some(2222),
+            legacy: false,
+            jump,
+        }
     }
 
     #[test]
     fn rejects_option_like_and_malformed_hosts() {
-        for bad in ["-oProxyCommand=id", "-J", "a b", "a;b", "a\nb", "$(id)", "u@h", ""] {
+        for bad in [
+            "-oProxyCommand=id",
+            "-J",
+            "a b",
+            "a;b",
+            "a\nb",
+            "$(id)",
+            "u@h",
+            "",
+        ] {
             assert!(check_host(bad).is_err(), "{bad:?} should be rejected");
         }
         for ok in ["10.0.0.1", "sw-core_1.lab", "fe80::1%en0", "[::1]", "alias"] {
@@ -230,7 +253,9 @@ mod tests {
     fn hostile_target_never_builds() {
         assert!(t("-oProxyCommand=id", None, None).dest().is_err());
         assert!(t("h", Some("-l root"), None).dest().is_err());
-        assert!(t("h", None, Some("-oX=y")).options("-p", Mux::None).is_err());
+        assert!(t("h", None, Some("-oX=y"))
+            .options("-p", Mux::None)
+            .is_err());
     }
 
     #[test]

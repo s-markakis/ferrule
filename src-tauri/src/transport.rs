@@ -127,7 +127,10 @@ impl Tee {
     pub fn set_log(&self, path: Option<&str>) -> Result<()> {
         let mut g = self.log.lock().unwrap();
         *g = match path {
-            Some(p) => Some(EvFile { file: evidence::create_private(p.as_ref(), true)?, path: p.into() }),
+            Some(p) => Some(EvFile {
+                file: evidence::create_private(p.as_ref(), true)?,
+                path: p.into(),
+            }),
             None => None, // dropping the EvFile closes (and seals) it
         };
         Ok(())
@@ -150,7 +153,13 @@ impl Tee {
                 });
                 writeln!(file, "{header}")?;
                 file.flush()?;
-                Some(CastWriter { out: EvFile { file, path: p.into() }, start: Instant::now() })
+                Some(CastWriter {
+                    out: EvFile {
+                        file,
+                        path: p.into(),
+                    },
+                    start: Instant::now(),
+                })
             }
             None => None,
         };
@@ -158,7 +167,10 @@ impl Tee {
     }
 
     pub fn recent(&self) -> Vec<u8> {
-        self.ring.lock().map(|r| r.iter().copied().collect()).unwrap_or_default()
+        self.ring
+            .lock()
+            .map(|r| r.iter().copied().collect())
+            .unwrap_or_default()
     }
 }
 
@@ -187,7 +199,9 @@ impl Flow {
         // process's output can arrive against a fresh counter.
         let _ = self
             .pending
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |p| Some(p.saturating_sub(n)));
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |p| {
+                Some(p.saturating_sub(n))
+            });
     }
 }
 
@@ -267,7 +281,13 @@ fn emit_loop(app: &AppHandle, id: &str, rx: &Receiver<Msg>, flow: &Flow) {
             }
         }
         let n = buf.len();
-        let _ = app.emit("pty://data", Output { id, b64: base64(&buf) });
+        let _ = app.emit(
+            "pty://data",
+            Output {
+                id,
+                b64: base64(&buf),
+            },
+        );
         if let Some(exit) = closed {
             let _ = app.emit("pty://exit", Closed { id, exit });
             return;
@@ -296,8 +316,16 @@ pub fn base64(bytes: &[u8]) -> String {
             | u32::from(*c.get(2).unwrap_or(&0));
         out.push(T[(n >> 18) as usize & 63] as char);
         out.push(T[(n >> 12) as usize & 63] as char);
-        out.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
-        out.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+        out.push(if c.len() > 1 {
+            T[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if c.len() > 2 {
+            T[n as usize & 63] as char
+        } else {
+            '='
+        });
     }
     out
 }

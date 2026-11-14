@@ -68,7 +68,13 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 }
 
 impl AutoLogin {
-    pub fn new(secret: Zeroizing<String>, host: &str, via_jump: bool, nonce: &str, now: Instant) -> Self {
+    pub fn new(
+        secret: Zeroizing<String>,
+        host: &str,
+        via_jump: bool,
+        nonce: &str,
+        now: Instant,
+    ) -> Self {
         Self {
             secret,
             host: host.to_ascii_lowercase(),
@@ -295,7 +301,10 @@ mod tests {
 
     fn al(host: &str, jump: bool) -> (AutoLogin, Instant) {
         let now = Instant::now();
-        (AutoLogin::new(Zeroizing::new("s3cret".into()), host, jump, "N0NCE", now), now)
+        (
+            AutoLogin::new(Zeroizing::new("s3cret".into()), host, jump, "N0NCE", now),
+            now,
+        )
     }
 
     #[test]
@@ -304,7 +313,13 @@ mod tests {
         assert!(!a.feed(b"Warning: Permanently added '10.0.0.1'\r\n", now).1);
         assert!(a.feed(b"admin@10.0.0.1's password: ", now).1);
         // a wrong secret is never retried
-        assert!(!a.feed(b"\r\nPermission denied, please try again.\r\nadmin@10.0.0.1's password: ", now).1);
+        assert!(
+            !a.feed(
+                b"\r\nPermission denied, please try again.\r\nadmin@10.0.0.1's password: ",
+                now
+            )
+            .1
+        );
         assert!(a.failed());
     }
 
@@ -331,7 +346,11 @@ mod tests {
             b"password: hunter2\r\n$ ",
             b"New password: \r\nRetype new password:\r\nrouter# ",
         ] {
-            assert!(!a.feed(noise, now).1, "fired on {:?}", String::from_utf8_lossy(noise));
+            assert!(
+                !a.feed(noise, now).1,
+                "fired on {:?}",
+                String::from_utf8_lossy(noise)
+            );
         }
     }
 
@@ -351,7 +370,10 @@ mod tests {
         chunk.extend_from_slice(b"$ ");
         let (shown, fire) = a.feed(&chunk, now);
         assert!(!fire);
-        assert_eq!(shown, b"Last login: today\r\n$ ", "marker stripped from output");
+        assert_eq!(
+            shown, b"Last login: today\r\n$ ",
+            "marker stripped from output"
+        );
         // key auth succeeded with no prompt; a later prompt must not get it
         assert!(!a.feed(b"sudo -s\r\nPassword: ", now).1);
         assert!(!a.feed(b"\r\nrouter>enable\r\nPassword: ", now).1);

@@ -115,7 +115,9 @@ pub fn dispatch(
         // An unshared tab and a nonexistent one get the same answer, so the
         // agent cannot probe for tabs it was not given.
         "read" => match (shared, session()) {
-            (Some(_), Some(t)) => json!({ "ok": true, "output": String::from_utf8_lossy(&t.recent()) }),
+            (Some(_), Some(t)) => {
+                json!({ "ok": true, "output": String::from_utf8_lossy(&t.recent()) })
+            }
             _ => err("no such session"),
         },
         "send" => {
@@ -202,7 +204,12 @@ mod unix_impl {
         });
     }
 
-    fn handle(mut stream: UnixStream, sessions: &Sessions, agent: &Agent, confirm: &dyn Fn(&str, &str, &str) -> bool) {
+    fn handle(
+        mut stream: UnixStream,
+        sessions: &Sessions,
+        agent: &Agent,
+        confirm: &dyn Fn(&str, &str, &str) -> bool,
+    ) {
         let _ = stream.set_read_timeout(Some(READ_TIMEOUT));
         let _ = stream.set_write_timeout(Some(READ_TIMEOUT));
         let mut buf = Vec::new();
@@ -272,17 +279,28 @@ mod tests {
         let mut live: HashMap<String, Arc<dyn Transport>> = HashMap::new();
         let mut fakes = HashMap::new();
         let agent = Agent::default();
-        for (id, env, shared) in [("lab", "lab", true), ("prod", "prod", true), ("private", "", false)] {
+        for (id, env, shared) in [
+            ("lab", "lab", true),
+            ("prod", "prod", true),
+            ("private", "", false),
+        ] {
             let f = Arc::new(Fake::default());
             live.insert(id.into(), f.clone());
             fakes.insert(id, f);
-            agent
-                .tabs
-                .lock()
-                .unwrap()
-                .insert(id.into(), Tab { label: id.into(), env: env.into(), agent: shared });
+            agent.tabs.lock().unwrap().insert(
+                id.into(),
+                Tab {
+                    label: id.into(),
+                    env: env.into(),
+                    agent: shared,
+                },
+            );
         }
-        Rig { sessions: Arc::new(Mutex::new(live)), agent, fakes }
+        Rig {
+            sessions: Arc::new(Mutex::new(live)),
+            agent,
+            fakes,
+        }
     }
 
     fn call(r: &Rig, req: Value, approve: bool) -> Value {
@@ -309,9 +327,17 @@ mod tests {
         let r = rig();
         r.agent.enabled.store(true, Ordering::Relaxed);
         let v = call(&r, json!({"op":"sessions"}), true);
-        let ids: Vec<&str> = v["sessions"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+        let ids: Vec<&str> = v["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["id"].as_str().unwrap())
+            .collect();
         assert_eq!(ids, ["lab", "prod"]);
-        assert_eq!(call(&r, json!({"op":"read","id":"lab"}), true)["output"], "router#");
+        assert_eq!(
+            call(&r, json!({"op":"read","id":"lab"}), true)["output"],
+            "router#"
+        );
         // unshared and nonexistent are indistinguishable
         let a = call(&r, json!({"op":"read","id":"private"}), true);
         let b = call(&r, json!({"op":"read","id":"nope"}), true);
@@ -323,13 +349,26 @@ mod tests {
     fn read_only_until_sending_is_enabled() {
         let r = rig();
         r.agent.enabled.store(true, Ordering::Relaxed);
-        assert_eq!(call(&r, json!({"op":"send","id":"lab","data":"x"}), true)["ok"], false);
+        assert_eq!(
+            call(&r, json!({"op":"send","id":"lab","data":"x"}), true)["ok"],
+            false
+        );
         assert!(typed(&r, "lab").is_empty());
         r.agent.send.store(true, Ordering::Relaxed);
-        assert_eq!(call(&r, json!({"op":"send","id":"lab","data":"show ver\r"}), true)["ok"], true);
+        assert_eq!(
+            call(
+                &r,
+                json!({"op":"send","id":"lab","data":"show ver\r"}),
+                true
+            )["ok"],
+            true
+        );
         assert_eq!(typed(&r, "lab"), b"show ver\r");
         // still never to a tab that was not shared
-        assert_eq!(call(&r, json!({"op":"send","id":"private","data":"x"}), true)["ok"], false);
+        assert_eq!(
+            call(&r, json!({"op":"send","id":"private","data":"x"}), true)["ok"],
+            false
+        );
         assert!(typed(&r, "private").is_empty());
     }
 
@@ -338,12 +377,29 @@ mod tests {
         let r = rig();
         r.agent.enabled.store(true, Ordering::Relaxed);
         r.agent.send.store(true, Ordering::Relaxed);
-        assert_eq!(call(&r, json!({"op":"send","id":"prod","data":"reload\r"}), false)["ok"], false);
+        assert_eq!(
+            call(
+                &r,
+                json!({"op":"send","id":"prod","data":"reload\r"}),
+                false
+            )["ok"],
+            false
+        );
         assert!(typed(&r, "prod").is_empty());
-        assert_eq!(call(&r, json!({"op":"send","id":"prod","data":"show ip int br\r"}), true)["ok"], true);
+        assert_eq!(
+            call(
+                &r,
+                json!({"op":"send","id":"prod","data":"show ip int br\r"}),
+                true
+            )["ok"],
+            true
+        );
         assert_eq!(typed(&r, "prod"), b"show ip int br\r");
         // lab never prompts: a declining operator is not consulted
-        assert_eq!(call(&r, json!({"op":"send","id":"lab","data":"x"}), false)["ok"], true);
+        assert_eq!(
+            call(&r, json!({"op":"send","id":"lab","data":"x"}), false)["ok"],
+            true
+        );
     }
 
     #[test]
@@ -352,7 +408,10 @@ mod tests {
         r.agent.enabled.store(true, Ordering::Relaxed);
         r.agent.send.store(true, Ordering::Relaxed);
         let big = "a".repeat(MAX_SEND + 1);
-        assert_eq!(call(&r, json!({"op":"send","id":"lab","data":big}), true)["ok"], false);
+        assert_eq!(
+            call(&r, json!({"op":"send","id":"lab","data":big}), true)["ok"],
+            false
+        );
         assert!(typed(&r, "lab").is_empty());
     }
 
@@ -365,14 +424,30 @@ mod tests {
         call(&r, json!({"op":"send","id":"lab","data":"a"}), true); // off
         r.agent.enabled.store(true, Ordering::Relaxed);
         r.agent.send.store(true, Ordering::Relaxed);
-        call(&r, json!({"op":"send","id":"lab","data":"show ver\r"}), true);
-        call(&r, json!({"op":"send","id":"prod","data":"reload\r"}), false);
+        call(
+            &r,
+            json!({"op":"send","id":"lab","data":"show ver\r"}),
+            true,
+        );
+        call(
+            &r,
+            json!({"op":"send","id":"prod","data":"reload\r"}),
+            false,
+        );
         let text = std::fs::read_to_string(&path).unwrap();
         let _ = std::fs::remove_file(&path);
         let results: Vec<String> = text
             .lines()
-            .map(|l| serde_json::from_str::<Value>(l).unwrap()["result"].as_str().unwrap().to_string())
+            .map(|l| {
+                serde_json::from_str::<Value>(l).unwrap()["result"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
             .collect();
-        assert_eq!(results, ["refused: agent access off", "sent", "declined by operator"]);
+        assert_eq!(
+            results,
+            ["refused: agent access off", "sent", "declined by operator"]
+        );
     }
 }

@@ -23,7 +23,11 @@ use zeroize::Zeroizing;
 
 fn qsafe_path() -> String {
     #[cfg(not(windows))]
-    for p in ["/opt/homebrew/bin/qsafe", "/usr/local/bin/qsafe", "/usr/bin/qsafe"] {
+    for p in [
+        "/opt/homebrew/bin/qsafe",
+        "/usr/local/bin/qsafe",
+        "/usr/bin/qsafe",
+    ] {
         if Path::new(p).exists() {
             return p.into();
         }
@@ -104,7 +108,13 @@ impl Vault {
         let key = self.key_path.to_string_lossy().into_owned();
         let input = Zeroizing::new(format!("{passphrase}\n").into_bytes());
         run_qsafe(
-            &["keygen", "--key-file", &key, "--passphrase-file", "/dev/stdin"],
+            &[
+                "keygen",
+                "--key-file",
+                &key,
+                "--passphrase-file",
+                "/dev/stdin",
+            ],
             &input,
         )
         .context("keygen failed")?;
@@ -199,8 +209,11 @@ impl Vault {
     fn persist(&self) -> Result<()> {
         // Serialize through a plain view (Zeroizing has no Serialize impl), then
         // wrap the secret-bearing JSON so it's wiped after encryption.
-        let plain: HashMap<&str, &str> =
-            self.creds.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        let plain: HashMap<&str, &str> = self
+            .creds
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .collect();
         let json = Zeroizing::new(serde_json::to_vec(&plain)?);
         let pubk = self.pub_path.to_string_lossy().into_owned();
         // Encrypt to a sibling and rename over the vault: a crash or a failed
@@ -217,9 +230,15 @@ impl Vault {
 }
 
 fn parse_creds(plaintext: &[u8]) -> Result<HashMap<String, Zeroizing<String>>> {
-    let plain: HashMap<String, String> = serde_json::from_slice(plaintext)
-        .map_err(|_| anyhow::anyhow!("vault decrypted but its contents are not a credential map — refusing to load it"))?;
-    Ok(plain.into_iter().map(|(k, v)| (k, Zeroizing::new(v))).collect())
+    let plain: HashMap<String, String> = serde_json::from_slice(plaintext).map_err(|_| {
+        anyhow::anyhow!(
+            "vault decrypted but its contents are not a credential map — refusing to load it"
+        )
+    })?;
+    Ok(plain
+        .into_iter()
+        .map(|(k, v)| (k, Zeroizing::new(v)))
+        .collect())
 }
 
 #[cfg(test)]
@@ -230,7 +249,11 @@ mod tests {
     // (CI). Covers the atomic save and evidence sealing, which only qsafe can prove.
     #[test]
     fn roundtrip_with_real_qsafe() {
-        if Command::new(qsafe_path()).arg("--version").output().is_err() {
+        if Command::new(qsafe_path())
+            .arg("--version")
+            .output()
+            .is_err()
+        {
             eprintln!("qsafe not installed — skipping");
             return;
         }
@@ -242,7 +265,10 @@ mod tests {
         v.init("correct horse").unwrap();
         v.set("admin@10.0.0.1:22".into(), "pw1".into()).unwrap();
         v.set("admin@10.0.0.2:22".into(), "pw2".into()).unwrap();
-        assert!(!dir.join("vault.qsafe.tmp").exists(), "temp file renamed away");
+        assert!(
+            !dir.join("vault.qsafe.tmp").exists(),
+            "temp file renamed away"
+        );
         v.lock();
         assert!(v.get("admin@10.0.0.1:22").is_none());
 
@@ -274,8 +300,18 @@ mod tests {
         let ok = parse_creds(br#"{"admin@10.0.0.1:22":"pw"}"#).unwrap();
         assert_eq!(ok["admin@10.0.0.1:22"].as_str(), "pw");
         assert!(parse_creds(b"{}").unwrap().is_empty());
-        for bad in [&b""[..], b"not json", b"[1,2]", br#"{"a":1}"#, b"{\"a\":\"b\""] {
-            assert!(parse_creds(bad).is_err(), "{:?} must not load as an empty vault", String::from_utf8_lossy(bad));
+        for bad in [
+            &b""[..],
+            b"not json",
+            b"[1,2]",
+            br#"{"a":1}"#,
+            b"{\"a\":\"b\"",
+        ] {
+            assert!(
+                parse_creds(bad).is_err(),
+                "{:?} must not load as an empty vault",
+                String::from_utf8_lossy(bad)
+            );
         }
     }
 }

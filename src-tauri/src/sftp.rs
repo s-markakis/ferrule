@@ -34,7 +34,11 @@ fn sftp_path() -> String {
     }
     #[cfg(not(windows))]
     {
-        for p in ["/usr/bin/sftp", "/opt/homebrew/bin/sftp", "/usr/local/bin/sftp"] {
+        for p in [
+            "/usr/bin/sftp",
+            "/opt/homebrew/bin/sftp",
+            "/usr/local/bin/sftp",
+        ] {
             if Path::new(p).exists() {
                 return p.into();
             }
@@ -54,8 +58,8 @@ pub struct Conn<'a> {
 
 fn base_args(c: &Conn) -> Result<Vec<String>> {
     let mut a: Vec<String> = vec!["-b".into(), "-".into()]; // batch from stdin
-    // Never prompt (no tty here); TOFU-add unknown host keys so a first SFTP
-    // after a terminal connect works, but still refuse a *changed* key.
+                                                            // Never prompt (no tty here); TOFU-add unknown host keys so a first SFTP
+                                                            // after a terminal connect works, but still refuse a *changed* key.
     for o in ["BatchMode=yes", "StrictHostKeyChecking=accept-new"] {
         a.push("-o".into());
         a.push(o.into());
@@ -93,7 +97,11 @@ fn q(s: &str) -> Result<String> {
         bail!("path contains a line break");
     }
     let esc = s.replace('\\', "\\\\").replace('"', "\\\"");
-    Ok(if esc.starts_with('-') { format!("\"./{esc}\"") } else { format!("\"{esc}\"") })
+    Ok(if esc.starts_with('-') {
+        format!("\"./{esc}\"")
+    } else {
+        format!("\"{esc}\"")
+    })
 }
 
 /// Parse `ls -l` output. We only trust the two stable columns — the mode string
@@ -144,12 +152,18 @@ pub fn list(c: &Conn, path: &str) -> Result<Vec<Entry>> {
 }
 
 pub fn get(c: &Conn, remote: &str, local: &str) -> Result<()> {
-    run_sftp(&base_args(c)?, &format!("get {} {}\n", q(remote)?, q(local)?))?;
+    run_sftp(
+        &base_args(c)?,
+        &format!("get {} {}\n", q(remote)?, q(local)?),
+    )?;
     Ok(())
 }
 
 pub fn put(c: &Conn, local: &str, remote: &str) -> Result<()> {
-    run_sftp(&base_args(c)?, &format!("put {} {}\n", q(local)?, q(remote)?))?;
+    run_sftp(
+        &base_args(c)?,
+        &format!("put {} {}\n", q(local)?, q(remote)?),
+    )?;
     Ok(())
 }
 
@@ -191,7 +205,10 @@ mod tests {
         assert_eq!(q("a\"b").unwrap(), "\"a\\\"b\"");
         assert_eq!(q("a\\b").unwrap(), "\"a\\\\b\"");
         assert_eq!(q("-rf").unwrap(), "\"./-rf\"");
-        assert!(q("a\nget /etc/passwd x").is_err(), "a line break would inject a batch command");
+        assert!(
+            q("a\nget /etc/passwd x").is_err(),
+            "a line break would inject a batch command"
+        );
     }
 
     #[test]
@@ -200,19 +217,37 @@ mod tests {
                    -rw-r--r--    1 u g      100 Jan  1 12:00 a -> b.txt\n";
         let e = parse_ls(out);
         assert!(e.iter().any(|x| x.name == "two  spaces.txt"));
-        assert!(e.iter().any(|x| x.name == "a -> b.txt"), "only symlinks have a target to strip");
+        assert!(
+            e.iter().any(|x| x.name == "a -> b.txt"),
+            "only symlinks have a target to strip"
+        );
     }
 
     #[test]
     fn args_end_with_double_dash_destination() {
         let c = Conn {
-            target: Target { host: "10.0.0.1", user: Some("admin"), port: Some(2222), legacy: false, jump: Some("ops@bastion") },
+            target: Target {
+                host: "10.0.0.1",
+                user: Some("admin"),
+                port: Some(2222),
+                legacy: false,
+                jump: Some("ops@bastion"),
+            },
             ctl: Some(Path::new("/tmp/ferrule-501/cabc")),
         };
         let a = base_args(&c).unwrap();
         assert_eq!(&a[a.len() - 2..], ["--", "admin@10.0.0.1"]);
         assert!(a.contains(&"-J".to_string()) && a.contains(&"ControlMaster=no".to_string()));
-        let bad = Conn { target: Target { host: "-oProxyCommand=id", user: None, port: None, legacy: false, jump: None }, ctl: None };
+        let bad = Conn {
+            target: Target {
+                host: "-oProxyCommand=id",
+                user: None,
+                port: None,
+                legacy: false,
+                jump: None,
+            },
+            ctl: None,
+        };
         assert!(base_args(&bad).is_err());
     }
 }

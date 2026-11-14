@@ -9,6 +9,7 @@ import { specTitle } from "./types";
 import { highlight, isHighlight } from "./highlight";
 import type { Device } from "./detect";
 import { detectPrompt, stripAnsi } from "./detect";
+import { atPager } from "./capture";
 import { termTheme } from "./theme";
 
 export interface SessionHooks {
@@ -59,6 +60,13 @@ export class Session {
   openedAt = Date.now();
   established = false;
   private unacked = 0; // rendered bytes not yet reported to the backend
+  // An in-flight capture(): output accumulates until a prompt follows a pause.
+  private cap: {
+    buf: string;
+    quiet?: ReturnType<typeof setTimeout>;
+    deadline: ReturnType<typeof setTimeout>;
+    done: (out: string | null) => void;
+  } | null = null;
 
   constructor(id: string, spec: Spec, hooks: SessionHooks) {
     this.id = id;
@@ -139,6 +147,11 @@ export class Session {
   // Accumulate stripped output: emit each complete line to onLine (triggers),
   // and feed a rolling window to any macro waiters.
   private feedLines(clean: string) {
+    if (this.cap) {
+      this.cap.buf += clean;
+      clearTimeout(this.cap.quiet);
+      this.cap.quiet = setTimeout(() => this.capSettled(), Session.CAPTURE_QUIET_MS);
+    }
     if (this.waiters.length) {
       this.expectBuf = (this.expectBuf + clean).slice(-8192);
       this.waiters = this.waiters.filter((w) => {
@@ -158,6 +171,46 @@ export class Session {
       if (line) this.onLine(line);
     }
     if (this.lineBuf.length > 4096) this.lineBuf = this.lineBuf.slice(-4096);
+  }
+
+  private static readonly CAPTURE_QUIET_MS = 900;
+
+  // Type into this session only (no broadcast, no paste-guard).
+  send(text: string) {
+    void invoke("pty_write", { id: this.id, data: text });
+  }
+
+  // Send one command and collect everything the device prints until it is back
+  // at a prompt. "Back at a prompt" = output has paused and the last line is a
+  // recognised prompt; a pager in between is answered with a space. Resolves
+  // null if no prompt shows up in time (or the session closes). The echoed
+  // command and the final prompt are still in the text — see cleanCapture().
+  capture(cmd: string, timeoutMs = 30000): Promise<string | null> {
+    if (this.cap || this.closed) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      const done = (out: string | null) => {
+        if (!this.cap) return;
+        clearTimeout(this.cap.quiet);
+        clearTimeout(this.cap.deadline);
+        this.cap = null;
+        resolve(out);
+      };
+      this.cap = { buf: "", done, deadline: setTimeout(() => done(null), timeoutMs) };
+      this.send(cmd + "\r");
+    });
+  }
+
+  private capSettled() {
+    const c = this.cap;
+    if (!c) return;
+    const last = c.buf.slice(c.buf.lastIndexOf("\n") + 1);
+    if (atPager(last)) {
+      this.send(" ");
+    } else if (detectPrompt(last.replace(/\r/g, "")) && c.buf.includes("\n")) {
+      c.done(c.buf);
+    }
+    // otherwise: still mid-output, or a prompt we don't recognise — keep
+    // waiting until more arrives or the deadline passes
   }
 
   // Resolve true when recent output matches `re`, false on timeout. Used by the
@@ -225,6 +278,7 @@ export class Session {
 
   // Resolve any pending macro waiters as failed (session gone / reconnecting).
   cancelWaiters() {
+    this.cap?.done(null);
     for (const w of this.waiters) {
       clearTimeout(w.timer);
       w.resolve(false);

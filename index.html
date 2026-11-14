@@ -26,6 +26,7 @@
           </div>
           <div id="vaultState" class="vault-state"></div>
         </div>
+        <input id="treeFilter" type="text" placeholder="filter sessions" spellcheck="false" autocomplete="off" />
         <div id="tree"></div>
       </aside>
       <div id="sidebarResize" title="drag to resize · ⌘B to collapse"></div>
@@ -35,7 +36,8 @@
           <input
             id="target"
             type="text"
-            placeholder="user@host[:port]  — ↵ to connect"
+            placeholder="user@host[:port]  ·  telnet://host  ·  tcp://host:port"
+            title="SSH target, or telnet://host[:port], or tcp://host:port for a raw socket — ↵ to connect"
             autocomplete="off"
             autocapitalize="off"
             spellcheck="false"
@@ -53,11 +55,17 @@
             autocapitalize="off"
             spellcheck="false"
           />
-          <button id="connect">SSH</button>
+          <button id="connect" title="connect to the target (SSH unless it starts with telnet:// or tcp://)">connect</button>
           <button id="local">local</button>
           <span class="sep"></span>
           <select id="serialPort" title="serial port (cu.* on macOS)"></select>
           <input id="baud" type="text" inputmode="numeric" value="9600" title="baud rate" />
+          <input id="framing" type="text" value="8N1" title="framing: data bits, parity (N/O/E), stop bits — e.g. 8N1, 7E1" spellcheck="false" />
+          <select id="flow" title="flow control">
+            <option value="none">no flow</option>
+            <option value="hardware">RTS/CTS</option>
+            <option value="software">XON/XOFF</option>
+          </select>
           <button id="serial">serial</button>
           <button id="rescan" title="rescan serial ports">⟳</button>
         </div>
@@ -71,7 +79,7 @@
           <div id="tabs"></div>
         </div>
         <div id="castInputBar" class="castbar hidden">
-          <input id="castInput" type="text" spellcheck="false" placeholder="broadcast to group — ↵ sends to all selected tabs" />
+          <input id="castInput" type="text" spellcheck="false" placeholder="broadcast to group — ↵ all at once · ⇧↵ rolling: one device at a time, stops on the first error" />
         </div>
         <div id="banner" class="banner"></div>
         <div id="searchBar" class="searchbar hidden">

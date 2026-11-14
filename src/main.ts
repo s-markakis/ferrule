@@ -5,7 +5,13 @@ import { SessionManager } from "./manager";
 import type { PasteRequest } from "./manager";
 import type { Session } from "./session";
 import type { SavedSession } from "./types";
-import { savedToSpec, specToSaved, sshKey, parseTarget } from "./types";
+import { savedToSpec, specToSaved, sshKey, parseConnect, parseFraming, enableKey } from "./types";
+import type { Flow } from "./types";
+import { lockReason, TICK_MS } from "./idle";
+import { askText } from "./ask";
+import { initChangeWindow, captureBefore, captureAfter } from "./changewin";
+import { initXfer, openXfer } from "./xfer";
+import { groupSessions, sessionsUnder, mergeImported } from "./tree";
 import { toggleHighlight } from "./highlight";
 import { deviceLabel, isNetworkDevice } from "./detect";
 import { initSftp, openSftp } from "./sftp";
@@ -129,14 +135,19 @@ window.addEventListener("resize", () => mgr.fitActive());
 
 const jumpEl = document.getElementById("jump") as HTMLInputElement;
 
+const framingEl = document.getElementById("framing") as HTMLInputElement;
+const flowEl = document.getElementById("flow") as HTMLSelectElement;
+const treeFilterEl = document.getElementById("treeFilter") as HTMLInputElement;
+
+// SSH by default; telnet://… or tcp://… in the target opens a TCP session.
 function connectSsh() {
-  const { host, user, port } = parseTarget(targetEl.value);
-  if (!host) {
-    status("enter user@host");
+  const spec = parseConnect(targetEl.value, legacyEl.checked, jumpEl.value.trim() || undefined);
+  if (!spec) {
+    status("enter user@host, telnet://host[:port] or tcp://host:port");
     return;
   }
-  const jump = jumpEl.value.trim() || undefined;
-  void mgr.open({ kind: "ssh", host, user, port, legacy: legacyEl.checked, jump });
+  if (spec.kind === "tcp" && spec.telnet) status("telnet is cleartext — credentials cross the network readable");
+  void mgr.open(spec);
 }
 
 function openLocal() {
@@ -154,7 +165,12 @@ function connectSerial() {
     status("invalid baud");
     return;
   }
-  void mgr.open({ kind: "serial", path, baud });
+  const framing = framingEl.value.trim().toUpperCase() || "8N1";
+  if (!parseFraming(framing)) {
+    status("invalid framing — use e.g. 8N1, 7E1, 8N2");
+    return;
+  }
+  void mgr.open({ kind: "serial", path, baud, framing, flow: flowEl.value as Flow });
 }
 
 async function rescanPorts() {
@@ -206,6 +222,27 @@ async function openSaved(s: SavedSession) {
   if (s.autolog) await mgr.ensureLogging();
 }
 
+// Open every session in a folder (and its subfolders), one after another so
+// each tab is laid out before the next spawns.
+async function openFolder(folder: string) {
+  const all = sessionsUnder(saved, folder);
+  for (const s of all) await openSaved(s);
+  status(`opened ${all.length} session${all.length === 1 ? "" : "s"} from ${folder}`);
+}
+
+// Pull host aliases from ~/.ssh/config into an "ssh_config" folder.
+async function importSshConfig() {
+  try {
+    const imported = await invoke<SavedSession[]>("ssh_config_import");
+    const n = mergeImported(saved, imported);
+    renderTree();
+    if (n) void persist();
+    status(n ? `imported ${n} host${n === 1 ? "" : "s"} from ~/.ssh/config` : "nothing new in ~/.ssh/config");
+  } catch (e) {
+    status(`import failed: ${e}`);
+  }
+}
+
 function renderTree() {
   treeEl.innerHTML = "";
   if (saved.length === 0) {
@@ -216,24 +253,39 @@ function renderTree() {
     return;
   }
 
-  // One level of grouping: ungrouped ("") first, then folders alphabetically.
-  const groups = new Map<string, SavedSession[]>();
-  for (const s of saved) {
-    const key = s.folder ?? "";
-    (groups.get(key) ?? groups.set(key, []).get(key)!).push(s);
+  // Folders are `/`-separated paths, drawn nested; the filter box narrows the
+  // tree to matching sessions (see tree.ts).
+  const groups = groupSessions(saved, treeFilterEl.value);
+  if (groups.length === 0) {
+    const empty = document.createElement("div");
+    empty.className = "tree-empty";
+    empty.textContent = "no sessions match the filter";
+    treeEl.appendChild(empty);
+    return;
   }
-  const keys = [...groups.keys()].sort();
 
-  for (const key of keys) {
-    if (key) {
+  for (const g of groups) {
+    const indent = `${g.depth * 12}px`;
+    if (g.folder) {
       const h = document.createElement("div");
       h.className = "folder";
-      h.textContent = key;
+      h.style.marginLeft = indent;
+      const name = document.createElement("span");
+      name.textContent = g.label;
+      name.title = g.folder;
+      const all = document.createElement("button");
+      all.className = "folder-open";
+      all.textContent = "▶";
+      const under = sessionsUnder(saved, g.folder);
+      all.title = `open all ${under.length} session${under.length === 1 ? "" : "s"} in ${g.folder}`;
+      all.addEventListener("click", () => void openFolder(g.folder));
+      h.append(name, all);
       treeEl.appendChild(h);
     }
-    for (const s of groups.get(key)!) {
+    for (const s of g.items) {
       const row = document.createElement("div");
       row.className = "leaf kind-" + s.kind;
+      row.style.marginLeft = indent;
 
       const label = document.createElement("span");
       label.className = "leaf-label";
@@ -394,15 +446,29 @@ castBtn.addEventListener("click", () => {
 castInput.addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
   e.preventDefault();
-  mgr.sendToGroup(castInput.value + "\r");
+  const line = castInput.value;
   castInput.value = "";
+  if (e.shiftKey) {
+    // Rolling: one device at a time, halting on the first rejection.
+    if (!line.trim()) return;
+    void mgr.rollingSend(line, status).then(status);
+  } else {
+    mgr.sendToGroup(line + "\r");
+  }
 });
+treeFilterEl.addEventListener("input", renderTree);
+treeFilterEl.addEventListener("keydown", (e) => e.stopPropagation());
 const logBtn = document.getElementById("log") as HTMLButtonElement;
 logBtn.addEventListener("click", async () => {
   const msg = await mgr.toggleLog();
   logBtn.classList.toggle("active", msg.startsWith("logging →"));
   status(msg);
 });
+async function togglePlainLog() {
+  const msg = await mgr.toggleLog(true);
+  logBtn.classList.toggle("active", msg.startsWith("logging →"));
+  status(msg);
+}
 const recBtn = document.getElementById("rec") as HTMLButtonElement;
 recBtn.addEventListener("click", async () => {
   const msg = await mgr.toggleCast();
@@ -642,6 +708,89 @@ initAgent({
   refresh: updateInfo,
 });
 
+initXfer();
+initChangeWindow({ getActive: () => mgr.activeSession(), status });
+
+// --- vault: idle auto-lock + enable secrets -------------------------------
+
+// Lock the vault after a stretch without input, or when the machine has slept
+// (policy in idle.ts). Sessions already open are unaffected.
+let lastActivity = Date.now();
+let lastTick = Date.now();
+for (const ev of ["keydown", "mousedown"]) {
+  window.addEventListener(ev, () => (lastActivity = Date.now()), true);
+}
+setInterval(() => {
+  const now = Date.now();
+  const why = lockReason({ now, lastActivity, lastTick });
+  lastTick = now;
+  if (!why) return;
+  lastActivity = now; // don't re-fire every tick
+  void invoke<VaultStatus>("vault_status").then(async (st) => {
+    if (!st.unlocked) return;
+    await invoke("vault_lock");
+    await refreshVault();
+    status(why === "sleep" ? "vault locked (the machine slept)" : "vault locked after 15 min idle");
+  });
+}, TICK_MS);
+
+// An enable secret is stored per tab, apart from the login password, and is
+// only ever typed when asked — the backend writes it; it never comes back here.
+async function storeEnable() {
+  const s = mgr.active;
+  const key = s ? enableKey(s.spec) : null;
+  if (!key) return status("enable secret: needs a device tab");
+  if (!credPassEl.value) return status("enable secret: type it in the 🔑 field first (vault unlocked)");
+  try {
+    await invoke("vault_set", { id: key, secret: credPassEl.value });
+    credPassEl.value = "";
+    await refreshVault();
+    status(`stored enable secret for ${s!.title}`);
+  } catch (e) {
+    status(`${e}`);
+  }
+}
+
+async function typeEnable() {
+  const s = mgr.active;
+  const key = s ? enableKey(s.spec) : null;
+  if (!s || !key) return status("enable secret: needs a device tab");
+  try {
+    await invoke("vault_type", { id: s.id, credId: key });
+    status("enable secret typed");
+  } catch (e) {
+    status(`${e}`);
+  }
+}
+
+async function serialBreak() {
+  const s = mgr.active;
+  if (!s) return status("no active session");
+  try {
+    await invoke("serial_break", { id: s.id });
+    status("Break sent");
+  } catch (e) {
+    status(`${e}`);
+  }
+}
+
+// Send captures to an engagement folder instead of the app config dir.
+async function chooseEvidenceDir() {
+  try {
+    const cur = await invoke<{ chosen: string | null; active: string }>("evidence_dir_get");
+    const dir = await askText(
+      "Evidence directory",
+      `Logs, casts and snapshots go to <dir>/ferrule/. Now: ${cur.active}. Leave empty for the default.`,
+      cur.chosen ?? ""
+    );
+    if (dir === null) return;
+    const active = await invoke<string>("evidence_dir_set", { dir });
+    status(active ? `evidence → ${active}` : "evidence → default (app config dir)");
+  } catch (e) {
+    status(`${e}`);
+  }
+}
+
 // Seal finished logs / casts / snapshots to the vault key (see evidence.rs).
 async function toggleSeal() {
   try {
@@ -687,6 +836,18 @@ function buildCommands(): PaletteCommand[] {
       run: () => status(mgr.setAutoReconnect(!mgr.isAutoReconnect) ? "auto-reconnect ON" : "auto-reconnect off"),
     },
     { title: "Evidence: toggle sealing (encrypt at rest)", run: () => void toggleSeal() },
+    { title: "Evidence: set directory (engagement folder)…", run: () => void chooseEvidenceDir() },
+    { title: "Toggle logging — plain text + timestamps (active tab)", run: () => void togglePlainLog() },
+    { title: "Change window: capture BEFORE config", run: captureBefore },
+    { title: "Change window: capture AFTER config + diff", run: captureAfter },
+    { title: "Serial: send Break", run: () => void serialBreak() },
+    {
+      title: "Send file to device (XMODEM / YMODEM)…",
+      run: () => openXfer(mgr.active ? { id: mgr.active.id, title: mgr.active.title } : null, status),
+    },
+    { title: "Sessions: import hosts from ~/.ssh/config", run: () => void importSshConfig() },
+    { title: "Vault: store 🔑 field as ENABLE secret (active tab)", run: () => void storeEnable() },
+    { title: "Vault: type ENABLE secret into active tab", run: () => void typeEnable() },
     ...agentCommands(),
     { title: "Open netssh console", run: openBridge },
     { title: "Open copilot (ai)", run: openCopilot },

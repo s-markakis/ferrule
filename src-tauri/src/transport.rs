@@ -6,6 +6,8 @@
 //! every transport, and now every tab, the same way.
 
 use crate::evidence;
+use crate::textlog::{now_iso, LineStamper};
+use crate::xmodem::Link;
 use anyhow::Result;
 use serde::Serialize;
 use std::collections::VecDeque;
@@ -27,7 +29,9 @@ pub trait Transport: Send + Sync {
     fn resize(&self, rows: u16, cols: u16) -> Result<()>;
     /// Start (Some path) or stop (None) teeing this session's raw output to a
     /// file. The log captures the wire bytes, ANSI and all.
-    fn set_log(&self, path: Option<&str>) -> Result<()>;
+    /// `plain` writes readable text instead: escapes removed, a UTC timestamp
+    /// on every line.
+    fn set_log(&self, path: Option<&str>, plain: bool) -> Result<()>;
     /// Start (Some path) or stop (None) an asciinema cast recording.
     fn set_cast(&self, path: Option<&str>, cols: u16, rows: u16) -> Result<()>;
     /// A snapshot of the recent output ring — what the control socket (and thus
@@ -35,6 +39,78 @@ pub trait Transport: Send + Sync {
     fn recent(&self) -> Vec<u8>;
     /// The frontend has rendered `n` more bytes (flow control, see `Flow`).
     fn ack(&self, n: usize);
+    /// Assert a Break condition for `ms` (serial only) — how you interrupt a
+    /// boot loader, e.g. to reach Cisco ROMMON.
+    fn send_break(&self, _ms: u64) -> Result<()> {
+        anyhow::bail!("Break is only meaningful on a serial session")
+    }
+    /// Take the line over for a file transfer. Until the returned link is
+    /// dropped, received bytes go to it instead of the screen.
+    fn link(&self) -> Result<Box<dyn Link>> {
+        anyhow::bail!("file send needs a serial or raw TCP session")
+    }
+}
+
+// --- taking the line over for a file transfer -------------------------------
+
+/// The slot a reader thread checks before showing output.
+#[derive(Clone, Default)]
+pub struct Divert(Arc<Mutex<Option<std::sync::mpsc::Sender<u8>>>>);
+
+impl Divert {
+    /// Hand `chunk` to the transfer if one is running. True if it was taken.
+    pub fn take(&self, chunk: &[u8]) -> bool {
+        match self.0.lock().unwrap().as_ref() {
+            Some(tx) => {
+                for &b in chunk {
+                    let _ = tx.send(b);
+                }
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+type WriteFn = Box<dyn FnMut(&[u8]) -> std::io::Result<()> + Send>;
+
+/// A transfer's exclusive hold on a session. Dropping it gives the line back.
+pub struct DivertLink {
+    rx: Receiver<u8>,
+    divert: Divert,
+    write: WriteFn,
+}
+
+impl DivertLink {
+    pub fn open(divert: &Divert, write: WriteFn) -> Result<Self> {
+        let mut slot = divert.0.lock().unwrap();
+        if slot.is_some() {
+            anyhow::bail!("a file transfer is already running on this session");
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        *slot = Some(tx);
+        Ok(Self {
+            rx,
+            divert: divert.clone(),
+            write,
+        })
+    }
+}
+
+impl Link for DivertLink {
+    fn send(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        (self.write)(bytes)
+    }
+
+    fn recv(&mut self, timeout: Duration) -> Option<u8> {
+        self.rx.recv_timeout(timeout).ok()
+    }
+}
+
+impl Drop for DivertLink {
+    fn drop(&mut self) {
+        *self.divert.0.lock().unwrap() = None;
+    }
 }
 
 // --- recent-output ring ----------------------------------------------------
@@ -68,11 +144,26 @@ struct EvFile {
 impl Drop for EvFile {
     fn drop(&mut self) {
         let _ = self.file.flush();
-        evidence::seal_in_background(self.path.clone());
+        evidence::finish_in_background(self.path.clone());
     }
 }
 
-type LogSink = Arc<Mutex<Option<EvFile>>>;
+struct LogOut {
+    out: EvFile,
+    /// Set for a plain-text log; the raw log writes bytes straight through.
+    plain: Option<LineStamper>,
+}
+
+impl Drop for LogOut {
+    fn drop(&mut self) {
+        // Don't lose an unterminated last line (usually the prompt).
+        if let Some(st) = self.plain.as_mut() {
+            let _ = self.out.file.write_all(&st.finish(&now_iso));
+        }
+    }
+}
+
+type LogSink = Arc<Mutex<Option<LogOut>>>;
 
 struct CastWriter {
     out: EvFile,
@@ -104,9 +195,12 @@ impl Tee {
     /// write so it survives a crash and stays current for `tail -f`.
     pub fn feed(&self, chunk: &[u8]) {
         if let Ok(mut g) = self.log.lock() {
-            if let Some(f) = g.as_mut() {
-                let _ = f.file.write_all(chunk);
-                let _ = f.file.flush();
+            if let Some(l) = g.as_mut() {
+                let _ = match l.plain.as_mut() {
+                    Some(st) => l.out.file.write_all(&st.feed(chunk, &now_iso)),
+                    None => l.out.file.write_all(chunk),
+                };
+                let _ = l.out.file.flush();
             }
         }
         if let Ok(mut g) = self.cast.lock() {
@@ -124,14 +218,17 @@ impl Tee {
         push_ring(&self.ring, chunk);
     }
 
-    pub fn set_log(&self, path: Option<&str>) -> Result<()> {
+    pub fn set_log(&self, path: Option<&str>, plain: bool) -> Result<()> {
         let mut g = self.log.lock().unwrap();
         *g = match path {
-            Some(p) => Some(EvFile {
-                file: evidence::create_private(p.as_ref(), true)?,
-                path: p.into(),
+            Some(p) => Some(LogOut {
+                out: EvFile {
+                    file: evidence::create_private(p.as_ref(), true)?,
+                    path: p.into(),
+                },
+                plain: plain.then(LineStamper::default),
             }),
-            None => None, // dropping the EvFile closes (and seals) it
+            None => None, // dropping it closes (and seals/hashes) the file
         };
         Ok(())
     }

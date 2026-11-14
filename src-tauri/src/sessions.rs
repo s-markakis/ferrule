@@ -14,7 +14,7 @@ pub struct SavedSession {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<String>,
-    /// "local" | "ssh" | "serial"
+    /// "local" | "ssh" | "serial" | "tcp"
     pub kind: String,
 
     // ssh
@@ -35,6 +35,16 @@ pub struct SavedSession {
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baud: Option<u32>,
+    /// Serial framing, e.g. "8N1" / "7E1", and flow control
+    /// ("none" | "software" | "hardware").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub framing: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<String>,
+
+    // tcp ("tcp" kind): raw socket, or telnet when set
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub telnet: bool,
 
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub autolog: bool,

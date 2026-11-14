@@ -98,7 +98,19 @@ pure modules: prompt detection, keyword highlighting, the wire decoding and
 auto-reconnect policy, and the type/target/newline helpers. DOM/Tauri/xterm-bound
 code (manager, session, transports) is exercised by running the app.
 
-CI additionally runs `cargo fmt --check` and `cargo clippy -D warnings`; a
+**Smoke test** — `scripts/smoke.py` launches the real app against a throwaway
+home directory with a stand-in shell and a fake telnet server. Both ask the
+terminal a question; an answer can only arrive if bytes went backend → webview
+→ xterm.js → backend → transport, so it catches what unit tests can't (a broken
+CSP, a renamed IPC payload, a webview that never renders). It also checks the
+control socket is off by default and the config dir is owner-only.
+
+```sh
+npm run tauri build -- --debug --no-bundle
+python3 scripts/smoke.py src-tauri/target/debug/ferrule    # a window flashes up
+```
+
+CI runs it headless (`xvfb-run`), plus `cargo fmt --check` and `cargo clippy -D warnings`; a
 weekly `audit` workflow runs `npm audit`, `cargo audit`, and a Windows clippy
 pass so the Windows `cfg` branches get compiled.
 
@@ -214,6 +226,57 @@ A **tunnel** opened from a tab is added to that tab's connection (`ssh -O
 forward`) and removed with `-O cancel`; it ends when the tab does. Without a
 live socket it is a standalone headless `ssh -N` (key/agent auth only).
 
+## Serial console
+
+- **Framing and flow control** are set in the connect bar: `8N1` / `7E1` / `8N2`
+  style, and none / RTS-CTS / XON-XOFF. They are saved with the session.
+- **Break** — ⌘K → *Serial: send Break* (≈300 ms). This is how you interrupt a
+  boot to reach Cisco ROMMON for password recovery.
+- **File send** — ⌘K → *Send file to device (XMODEM / YMODEM)…*. XMODEM
+  (128-byte, CRC or checksum as the device asks), XMODEM-1K and YMODEM. Start
+  the receive on the device first (ROMMON: `xmodem -c flash:image.bin`), then
+  send; the terminal is handed back when it finishes or is cancelled. Works on
+  serial and raw-TCP tabs. Send only — pulling files off a device has better
+  routes.
+
+## Telnet and raw TCP
+
+Type `telnet://host[:port]` or `tcp://host:port` in the target field. Telnet
+negotiates echo, window size and terminal type and refuses everything else;
+`tcp://` is a transparent socket, for terminal servers that expose a console
+port. **Both are cleartext** — everything typed, passwords included, is readable
+on the wire — so they exist for lab and legacy gear, and the vault never
+auto-fills a login on them.
+
+## Change window
+
+⌘K → *Change window: capture BEFORE config* runs the right command for the
+device (`terminal length 0` + `show running-config` on IOS, `/export` on
+RouterOS), waits for the prompt, and saves a `<host>-<time>-before.txt`
+snapshot. Make the change, then *capture AFTER config + diff*: it captures
+again and opens the diff against the latest BEFORE for that host. Lines that
+change on every capture (timestamps, byte counts, `ntp clock-period`) are kept
+in the snapshot but ignored in the diff. It needs a recognised prompt, and
+refuses in config mode.
+
+## Rolling broadcast
+
+In the broadcast bar, ↵ sends the line to every selected tab at once; **⇧↵
+sends it one device at a time**. Each device has to come back to a prompt
+without rejecting the line (`% Invalid input`, `bad command name`, …) before
+the next one receives it, so a bad command stops at the first device instead of
+landing on all of them. The status bar reports where it stopped and how many
+were not sent. A device whose prompt isn't recognised stops the roll.
+
+## Session tree
+
+- Folders nest with `/` (`villa/core`); ▶ on a folder opens everything in it.
+- The filter box narrows the tree by name, host or folder.
+- ⌘K → *Sessions: import hosts from ~/.ssh/config* adds the concrete `Host`
+  aliases under an `ssh_config` folder. They connect to the **alias**, so
+  OpenSSH applies its own HostName / User / Port / ProxyJump / IdentityFile.
+  `Include`d files are not followed.
+
 ## How targets reach OpenSSH
 
 Host, user and jump strings come from the connect bar, `sessions.toml` and the
@@ -310,6 +373,13 @@ public key.
   `LocalCommand` of your own for that host.
 - A stored password that is rejected is never retried, and auto-reconnect will
   not re-spawn that tab — replaying a bad password is how accounts get locked.
+- **Auto-lock:** the vault locks after 15 minutes without keyboard or mouse
+  input, and when the machine has slept. Sessions already open are unaffected.
+- **Enable secrets** are stored per tab, separate from the login password
+  (⌘K → *Vault: store 🔑 field as ENABLE secret*), for serial and telnet tabs
+  too. They are typed only when you ask (⌘K → *Vault: type ENABLE secret*),
+  never automatically — the backend writes it into the session; it is never
+  returned to the frontend.
 - The vault fails closed: if it decrypts to something that isn't a credential
   map it refuses to unlock rather than load "empty" (and overwrite itself on
   the next save). Saves go to a temp file and are renamed into place.
@@ -333,6 +403,16 @@ penetration testing of devices you own or have written permission to access.
   for the vault passphrase to read one back, decrypting in memory only. Off by
   default; needs the vault to exist. A log is plaintext *while it is being
   written* — sealing happens when logging stops or the tab closes.
+- **Hash manifest:** every finished log, cast and snapshot gets its SHA-256
+  appended to a `SHA256SUMS` file beside it (`shasum -a 256 -c SHA256SUMS`),
+  taken over what is actually stored — the sealed file when sealing is on.
+- **Evidence directory:** ⌘K → *Evidence: set directory (engagement folder)…*
+  sends captures to `<dir>/ferrule/{logs,casts,configs}` instead of the app
+  config dir. The directory must already exist; if it is missing at launch (an
+  unmounted disk) captures go to the default until it is back. Choose somewhere
+  that isn't synced or world-readable.
+- **Readable logs:** ⌘K → *Toggle logging — plain text + timestamps* writes
+  escape-free text with a UTC timestamp per line (`.txt`) instead of raw bytes.
 - Agent access (the control socket) is off at every launch — see above.
 - The copilot sends terminal context over plain HTTP, so it refuses an endpoint
   that isn't on this machine unless `GOLEM_ALLOW_REMOTE=1` is set.
@@ -343,5 +423,14 @@ penetration testing of devices you own or have written permission to access.
 - The paste-guard holds any multi-line paste for confirmation before it reaches
   a session — the worst case being a config block fanned out to a broadcast
   group of live routers. On by default; single-line pastes always pass through.
+
+## Releasing (macOS)
+
+`scripts/release-macos.sh` builds the signed, notarized `.app` and `.dmg`. It
+refuses to run unless the Developer ID identity and notarization credentials are
+in the environment (`APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`,
+`APPLE_TEAM_ID`), then verifies the result with `codesign`, `spctl` and
+`stapler`. An unsigned build is fine for your own machine; anything you hand to
+someone else should go through this.
 
 [`netssh`]: https://github.com/SP1R4

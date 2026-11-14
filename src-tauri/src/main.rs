@@ -11,9 +11,13 @@ mod sessions;
 mod sftp;
 mod snippets;
 mod sshargs;
+mod sshconfig;
+mod tcp;
+mod textlog;
 mod transport;
 mod tunnels;
 mod vault;
+mod xmodem;
 
 use control::Agent;
 use copilot::copilot_ask;
@@ -49,6 +53,8 @@ struct AppState {
     /// tab id -> the control socket of that tab's ssh, for sftp/tunnels to ride.
     ctl: Mutex<HashMap<String, PathBuf>>,
     seq: AtomicU64,
+    /// Running file transfers: tab id -> cancel flag.
+    xfers: Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
     /// Prod-send confirmations awaiting the operator's answer.
     confirms: Arc<Mutex<HashMap<u64, SyncSender<bool>>>>,
 }
@@ -372,30 +378,41 @@ fn sanitize(name: &str) -> String {
 fn log_start(
     id: String,
     name: String,
+    plain: Option<bool>,
     app: tauri::AppHandle,
     state: State<AppState>,
 ) -> Result<String, String> {
-    let path = evidence_dir(&app, "logs")?.join(format!("{}-{}.log", sanitize(&name), stamp()));
+    // `plain`: readable text with a timestamp per line, instead of raw bytes.
+    let plain = plain.unwrap_or(false);
+    let ext = if plain { "txt" } else { "log" };
+    let path = evidence_dir(&app, "logs")?.join(format!("{}-{}.{ext}", sanitize(&name), stamp()));
     let path_str = path.to_string_lossy().into_owned();
     let s = state.get(&id).ok_or("no such session")?;
-    s.set_log(Some(&path_str)).map_err(|e| e.to_string())?;
+    s.set_log(Some(&path_str), plain)
+        .map_err(|e| e.to_string())?;
     Ok(path_str)
 }
 
 #[tauri::command]
 fn log_stop(id: String, state: State<AppState>) -> Result<(), String> {
     if let Some(s) = state.get(&id) {
-        s.set_log(None).map_err(|e| e.to_string())?;
+        s.set_log(None, false).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
+/// The directory for one kind of evidence: under the chosen evidence root (an
+/// engagement folder) when one is set, else under the app config dir.
 fn evidence_dir(app: &tauri::AppHandle, sub: &str) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_config_dir()
-        .map_err(|e| e.to_string())?
-        .join(sub);
+    let base = match evidence::root() {
+        Some(r) => {
+            std::fs::create_dir_all(&r).map_err(|e| e.to_string())?;
+            evidence::private_dir(&r);
+            r
+        }
+        None => app.path().app_config_dir().map_err(|e| e.to_string())?,
+    };
+    let dir = base.join(sub);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     evidence::private_dir(&dir);
     Ok(dir)
@@ -538,13 +555,183 @@ fn evidence_kind(kind: &str) -> Result<&'static str, String> {
 /// 0700 `configs` dir, for later diffing. Named `<host>-<stamp>.txt` so
 /// snapshots of the same device sort and group together.
 #[tauri::command(async)]
-fn snapshot_save(host: String, text: String, app: tauri::AppHandle) -> Result<String, String> {
-    let path = evidence_dir(&app, "configs")?.join(format!("{}-{}.txt", sanitize(&host), stamp()));
+fn snapshot_save(
+    host: String,
+    text: String,
+    tag: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    // `tag` marks a change-window capture: `<host>-<stamp>-before.txt`.
+    let tag = tag
+        .map(|t| format!("-{}", sanitize(&t)))
+        .unwrap_or_default();
+    let path =
+        evidence_dir(&app, "configs")?.join(format!("{}-{}{tag}.txt", sanitize(&host), stamp()));
     write_private(&path, text.as_bytes())?;
-    let stored = evidence::seal(&path)
-        .map_err(|e| format!("{e:#}"))?
-        .unwrap_or(path);
-    Ok(stored.to_string_lossy().into_owned())
+    let stored = evidence::finish(&path).map_err(|e| format!("{e:#}"))?;
+    // The file name: what evidence_read / the diff view address it by.
+    Ok(stored
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default())
+}
+
+#[derive(Serialize)]
+struct EvidenceRoot {
+    /// The directory the operator chose, if any.
+    chosen: Option<String>,
+    /// Where evidence is actually going right now.
+    active: String,
+}
+
+fn evidence_root_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app
+        .path()
+        .app_config_dir()
+        .map_err(|e| e.to_string())?
+        .join("evidence-dir"))
+}
+
+#[tauri::command]
+fn evidence_dir_get(app: tauri::AppHandle) -> Result<EvidenceRoot, String> {
+    let chosen = std::fs::read_to_string(evidence_root_file(&app)?)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let active = match evidence::root() {
+        Some(r) => r,
+        None => app.path().app_config_dir().map_err(|e| e.to_string())?,
+    };
+    Ok(EvidenceRoot {
+        chosen,
+        active: active.to_string_lossy().into_owned(),
+    })
+}
+
+/// Send logs / casts / snapshots to `<dir>/ferrule/` (an engagement's evidence
+/// folder) instead of the app config dir. An empty `dir` resets to the default.
+#[tauri::command]
+fn evidence_dir_set(dir: String, app: tauri::AppHandle) -> Result<String, String> {
+    let file = evidence_root_file(&app)?;
+    if dir.trim().is_empty() {
+        let _ = std::fs::remove_file(&file);
+        evidence::set_root(None);
+        return Ok(String::new());
+    }
+    let root = evidence::check_root(&dir).map_err(|e| e.to_string())?;
+    write_private(&file, dir.trim().as_bytes())?;
+    evidence::set_root(Some(root.clone()));
+    Ok(root.to_string_lossy().into_owned())
+}
+
+/// Host aliases from `~/.ssh/config`, as saved sessions for the tree.
+#[tauri::command]
+fn ssh_config_import() -> Result<Vec<SavedSession>, String> {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .ok_or("no home directory")?;
+    let path = PathBuf::from(home).join(".ssh").join("config");
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(sshconfig::to_sessions(&text))
+}
+
+/// Telnet or raw TCP to `host:port` (see tcp.rs — cleartext).
+#[tauri::command(async)]
+#[allow(clippy::too_many_arguments)]
+fn tcp_connect(
+    id: String,
+    host: String,
+    port: u16,
+    telnet: bool,
+    rows: u16,
+    cols: u16,
+    app: tauri::AppHandle,
+    state: State<AppState>,
+) -> Result<(), String> {
+    let host = sshargs::check_host(&host)?;
+    let s = tcp::TcpSession::connect(id.clone(), host, port, telnet, cols, rows, app)
+        .map_err(|e| format!("{e:#}"))?;
+    state.insert(id, Arc::new(s));
+    Ok(())
+}
+
+/// Send a Break on a serial session (≈300 ms).
+#[tauri::command(async)]
+fn serial_break(id: String, state: State<AppState>) -> Result<(), String> {
+    let s = state.get(&id).ok_or("no such session")?;
+    s.send_break(300).map_err(|e| e.to_string())
+}
+
+// A transfer larger than this is not something to push down a console line.
+const XFER_MAX: u64 = 512 * 1024 * 1024;
+
+/// Send a local file to the device over XMODEM / XMODEM-1K / YMODEM. The
+/// device must already be waiting to receive. Progress arrives as
+/// `xfer://progress {id, sent, total}`; returns the byte count on success.
+#[tauri::command(async)]
+fn xfer_send(
+    id: String,
+    path: String,
+    proto: String,
+    app: tauri::AppHandle,
+    state: State<AppState>,
+) -> Result<usize, String> {
+    let proto = xmodem::Proto::parse(&proto).ok_or("unknown protocol")?;
+    let s = state.get(&id).ok_or("no such session")?;
+    let meta = std::fs::metadata(&path).map_err(|e| format!("{path}: {e}"))?;
+    if !meta.is_file() || meta.len() == 0 || meta.len() > XFER_MAX {
+        return Err("pick a non-empty regular file (512 MB at most)".into());
+    }
+    let data = std::fs::read(&path).map_err(|e| format!("{path}: {e}"))?;
+    let mut link = s.link().map_err(|e| e.to_string())?;
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    state
+        .xfers
+        .lock()
+        .unwrap()
+        .insert(id.clone(), cancel.clone());
+
+    let total = data.len();
+    let mut last = 0;
+    let mut progress = |sent: usize| {
+        if sent - last >= 16 * 1024 || sent == total {
+            last = sent;
+            let _ = app.emit(
+                "xfer://progress",
+                serde_json::json!({ "id": id, "sent": sent, "total": total }),
+            );
+        }
+    };
+    let result = xmodem::send_file(&mut *link, &path, &data, proto, &mut progress, &cancel);
+    drop(link); // hand the line back to the terminal
+    state.xfers.lock().unwrap().remove(&id);
+    result.map(|()| total)
+}
+
+#[tauri::command]
+fn xfer_cancel(id: String, state: State<AppState>) {
+    if let Some(c) = state.xfers.lock().unwrap().get(&id) {
+        c.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Type a stored secret (e.g. an enable secret) into a session, followed by
+/// Enter. Operator-triggered, never automatic; the secret stays in the backend.
+#[tauri::command]
+fn vault_type(
+    id: String,
+    cred_id: String,
+    state: State<AppState>,
+    vault: State<Mutex<Vault>>,
+) -> Result<(), String> {
+    let secret = vault
+        .lock()
+        .unwrap()
+        .get(&cred_id)
+        .ok_or("no such credential (or the vault is locked)")?;
+    let s = state.get(&id).ok_or("no such session")?;
+    s.write(secret.as_bytes()).map_err(|e| e.to_string())?;
+    s.write(b"\r").map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]
@@ -605,6 +792,9 @@ fn evidence_list(kind: String, app: tauri::AppHandle) -> Result<Vec<EvidenceFile
             Ok(m) if m.is_file() => m,
             _ => continue,
         };
+        if entry.file_name() == evidence::MANIFEST {
+            continue; // the hash manifest, not a capture
+        }
         let mtime = meta
             .modified()
             .ok()
@@ -867,6 +1057,15 @@ fn main() {
             }
             app.manage(Mutex::new(vault));
 
+            // A chosen evidence directory that is missing (an unmounted disk)
+            // is not recreated: captures fall back to the config dir and
+            // `evidence_dir_get` shows the mismatch.
+            if let Ok(chosen) = std::fs::read_to_string(dir.join("evidence-dir")) {
+                if let Ok(root) = evidence::check_root(&chosen) {
+                    evidence::set_root(Some(root));
+                }
+            }
+
             let logs = dir.join("logs");
             std::fs::create_dir_all(&logs).ok();
             evidence::private_dir(&logs);
@@ -878,6 +1077,7 @@ fn main() {
                 }),
                 ctl: Mutex::new(HashMap::new()),
                 seq: AtomicU64::new(0),
+                xfers: Mutex::new(HashMap::new()),
                 confirms: Arc::new(Mutex::new(HashMap::new())),
             };
 
@@ -958,7 +1158,15 @@ fn main() {
             vault_lock,
             vault_ids,
             vault_set,
-            vault_delete
+            vault_delete,
+            vault_type,
+            tcp_connect,
+            serial_break,
+            xfer_send,
+            xfer_cancel,
+            ssh_config_import,
+            evidence_dir_get,
+            evidence_dir_set
         ])
         .run(tauri::generate_context!())
         .expect("error while running ferrule");

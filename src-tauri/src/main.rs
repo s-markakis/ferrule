@@ -618,7 +618,7 @@ fn evidence_list(kind: String, app: tauri::AppHandle) -> Result<Vec<EvidenceFile
             mtime,
         });
     }
-    out.sort_by(|a, b| b.mtime.cmp(&a.mtime));
+    out.sort_by_key(|f| std::cmp::Reverse(f.mtime));
     Ok(out)
 }
 

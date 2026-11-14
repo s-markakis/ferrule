@@ -197,11 +197,17 @@ impl Flow {
     pub fn ack(&self, n: usize) {
         // Saturating: a reconnect reuses the tab id, so acks for the previous
         // process's output can arrive against a fresh counter.
-        let _ = self
-            .pending
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |p| {
-                Some(p.saturating_sub(n))
-            });
+        // (A hand-written CAS loop: `fetch_update` is deprecated on newer
+        // toolchains and its replacement is missing on older ones.)
+        let mut cur = self.pending.load(Ordering::Relaxed);
+        while let Err(seen) = self.pending.compare_exchange_weak(
+            cur,
+            cur.saturating_sub(n),
+            Ordering::Relaxed,
+            Ordering::Relaxed,
+        ) {
+            cur = seen;
+        }
     }
 }
 

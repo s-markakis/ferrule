@@ -54,6 +54,11 @@ export class Session {
   private lastMarkLine = -1;
   env: Env = "";
   closed = false;
+  // For the auto-reconnect decision: when this connection was spawned, and
+  // whether a prompt was ever seen on it (i.e. it really came up).
+  openedAt = Date.now();
+  established = false;
+  private unacked = 0; // rendered bytes not yet reported to the backend
 
   constructor(id: string, spec: Spec, hooks: SessionHooks) {
     this.id = id;
@@ -118,7 +123,15 @@ export class Session {
 
   write(bytes: Uint8Array) {
     const text = this.decoder.decode(bytes, { stream: true });
-    this.term.write(isHighlight() ? highlight(text) : text);
+    // Report progress once xterm has actually parsed the chunk — the backend
+    // pauses a flooding session until the terminal catches up (transport.rs).
+    this.term.write(isHighlight() ? highlight(text) : text, () => {
+      this.unacked += bytes.length;
+      if (this.unacked >= 65536) {
+        void invoke("pty_ack", { id: this.id, n: this.unacked });
+        this.unacked = 0;
+      }
+    });
     this.sniff(text);
     this.feedLines(stripAnsi(text));
   }
@@ -198,6 +211,9 @@ export class Session {
   // Mark a session as live again (used by reconnect).
   reopen() {
     this.closed = false;
+    this.openedAt = Date.now();
+    this.established = false;
+    this.unacked = 0;
     this.device = "unknown";
     this.tail = "";
     this.lineBuf = "";
@@ -221,6 +237,7 @@ export class Session {
     const line = this.tail.slice(this.tail.lastIndexOf("\n") + 1);
     const d = detectPrompt(line);
     if (d) {
+      this.established = true;
       this.markPrompt(); // a prompt == a command boundary worth jumping to
       if (d !== this.device) {
         this.device = d;

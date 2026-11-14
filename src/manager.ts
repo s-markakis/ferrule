@@ -4,6 +4,8 @@ import type { Spec, Env } from "./types";
 import { sshKey, toCr } from "./types";
 import type { Device } from "./detect";
 import { deviceShort } from "./detect";
+import type { ExitInfo } from "./wire";
+import { reconnectDecision } from "./wire";
 
 function newId(): string {
   try {
@@ -44,7 +46,8 @@ export class SessionManager {
   private secondaryId: string | null = null; // the second pane in split mode
   private guard = true; // paste-guard: confirm multi-line pastes
   private autoReconnect = false; // re-spawn ssh/serial tabs that drop
-  private reconnectAttempts = new Map<string, number>(); // id -> tries since last data
+  private reconnectAttempts = new Map<string, number>(); // id -> consecutive failed tries
+  private shared = new Set<string>(); // tabs the agent (control socket) may see
 
   // Fired on each complete output line (the manager runs triggers on it).
   lineHandler?: (id: string, line: string) => void;
@@ -93,7 +96,7 @@ export class SessionManager {
     const s = this.sessions.get(id);
     if (!s || !title.trim()) return;
     s.title = title.trim();
-    void invoke("session_meta", { id, label: s.title });
+    this.syncMeta(s);
     this.renderTabs();
     if (id === this.activeId) this.onActiveChange(s);
     this.changed();
@@ -169,35 +172,34 @@ export class SessionManager {
   }
 
   route(id: string, data: Uint8Array) {
-    const s = this.sessions.get(id);
-    if (!s) return;
-    // Bytes flowing means the link is up — reset the reconnect backoff.
-    if (this.reconnectAttempts.has(id)) this.reconnectAttempts.delete(id);
-    s.write(data);
+    this.sessions.get(id)?.write(data);
   }
 
-  private static readonly MAX_RECONNECT = 5;
-
-  markClosed(id: string) {
+  // The backend reports a session ended. Auto-reconnect only what dropped —
+  // the policy (and why output alone must not reset the backoff) is in wire.ts.
+  markClosed(id: string, exit: ExitInfo) {
     const s = this.sessions.get(id);
-    if (!s) return;
+    if (!s || s.closed) return;
     s.markClosed();
     this.renderTabs();
-    // Auto-reconnect dropped remote links (never a local shell — its exit is
-    // intentional). Linear backoff, capped, reset once data flows again.
-    if (this.autoReconnect && s.spec.kind !== "local") {
-      const n = (this.reconnectAttempts.get(id) ?? 0) + 1;
-      if (n > SessionManager.MAX_RECONNECT) {
-        s.term.write("\r\n\x1b[31m[auto-reconnect gave up after " + SessionManager.MAX_RECONNECT + " tries]\x1b[0m\r\n");
-        return;
-      }
-      this.reconnectAttempts.set(id, n);
-      const delay = n * 3000;
-      s.term.write(`\r\n\x1b[2m[auto-reconnect in ${delay / 1000}s… (${n}/${SessionManager.MAX_RECONNECT})]\x1b[0m\r\n`);
-      setTimeout(() => {
-        if (this.sessions.get(id)?.closed) void this.reconnect(id);
-      }, delay);
+    if (!this.autoReconnect) return;
+    const d = reconnectDecision({
+      kind: s.spec.kind,
+      exit,
+      attempts: this.reconnectAttempts.get(id) ?? 0,
+      established: s.established,
+      uptimeMs: Date.now() - s.openedAt,
+    });
+    if (!d.retry) {
+      this.reconnectAttempts.delete(id);
+      if (d.reason) s.term.write(`\r\n\x1b[31m[${d.reason}]\x1b[0m\r\n`);
+      return;
     }
+    this.reconnectAttempts.set(id, d.attempt);
+    s.term.write(`\r\n\x1b[2m[auto-reconnect in ${d.delayMs / 1000}s… (try ${d.attempt})]\x1b[0m\r\n`);
+    setTimeout(() => {
+      if (this.sessions.get(id)?.closed) void this.respawn(id);
+    }, d.delayMs);
   }
 
   setAutoReconnect(on: boolean): boolean {
@@ -230,6 +232,7 @@ export class SessionManager {
   // Set the environment colour cue on the active tab, and re-render.
   setActiveEnv(env: Env) {
     this.active?.setEnv(env);
+    if (this.active) this.syncMeta(this.active);
     this.renderTabs();
     this.changed();
   }
@@ -355,7 +358,7 @@ export class SessionManager {
     if (title) s.title = title;
     if (env) s.setEnv(env);
     this.sessions.set(id, s);
-    void invoke("session_meta", { id, label: s.title }); // label for the control socket
+    this.syncMeta(s);
     this.termsEl.appendChild(s.el);
     this.activate(id); // display it so fit() measures the real size
     await this.spawnBackend(s);
@@ -363,7 +366,13 @@ export class SessionManager {
     this.changed();
   }
 
+  // Manual reconnect (⟳): a deliberate retry, so the failure count starts over.
   async reconnect(id: string) {
+    this.reconnectAttempts.delete(id);
+    await this.respawn(id);
+  }
+
+  private async respawn(id: string) {
     const s = this.sessions.get(id);
     if (!s) return;
     s.reopen();
@@ -498,6 +507,7 @@ export class SessionManager {
     s.dispose();
     this.sessions.delete(id);
     this.group.delete(id);
+    this.shared.delete(id);
     this.logging.delete(id); // the dropped Transport closes its own log file
     this.recording.delete(id);
     if (id === this.secondaryId) this.secondaryId = null;
@@ -562,6 +572,37 @@ export class SessionManager {
     }
   }
 
+  // Tell the backend what the control socket may know about this tab: its
+  // label, environment tag (prod sends need confirmation), and whether it is
+  // shared with the agent at all.
+  private syncMeta(s: Session) {
+    void invoke("session_meta", { id: s.id, label: s.title, env: s.env, agent: this.shared.has(s.id) });
+  }
+
+  // Share / unshare the active tab with the agent. Returns the new state, or
+  // null if there is no active tab.
+  toggleAgentShare(): boolean | null {
+    const s = this.active;
+    if (!s) return null;
+    if (this.shared.has(s.id)) this.shared.delete(s.id);
+    else this.shared.add(s.id);
+    this.syncMeta(s);
+    this.renderTabs();
+    return this.shared.has(s.id);
+  }
+
+  get sharedCount(): number {
+    return this.shared.size;
+  }
+
+  // The active tab's id and SSH parameters, for panels that ride its connection.
+  activeSsh(): { via: string; host: string; user?: string; port?: number; legacy: boolean; jump?: string } | null {
+    const s = this.active;
+    if (!s || s.spec.kind !== "ssh") return null;
+    const { host, user, port, legacy, jump } = s.spec;
+    return { via: s.id, host, user, port, legacy, jump };
+  }
+
   // Re-theme every open terminal after a light/dark toggle.
   applyTheme() {
     for (const s of this.sessions.values()) s.applyTheme();
@@ -618,6 +659,14 @@ export class SessionManager {
         cst.textContent = "⏺";
         cst.title = "recording asciinema cast";
         tab.appendChild(cst);
+      }
+
+      if (this.shared.has(id)) {
+        const ag = document.createElement("span");
+        ag.className = "tab-agent";
+        ag.textContent = "⇄";
+        ag.title = "shared with the agent (control socket)";
+        tab.appendChild(ag);
       }
 
       if (s.device !== "unknown") {

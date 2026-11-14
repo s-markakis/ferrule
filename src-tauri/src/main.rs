@@ -3,56 +3,71 @@
 
 mod control;
 mod copilot;
+mod evidence;
 mod netssh;
 mod pty;
 mod serial;
 mod sessions;
 mod sftp;
 mod snippets;
+mod sshargs;
 mod transport;
 mod tunnels;
 mod vault;
 
+use control::Agent;
+use copilot::copilot_ask;
+use netssh::{netssh_run, netssh_sessions, netssh_up};
 use portable_pty::CommandBuilder;
-use pty::PtySession;
+use pty::{AutoLogin, PtySession};
 use serde::Serialize;
 use serial::SerialSession;
 use sessions::SavedSession;
 use snippets::Snippet;
+use sshargs::{Mux, Target};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{sync_channel, SyncSender};
 use std::sync::{Arc, Mutex};
-use tauri::{Manager, State};
-use copilot::copilot_ask;
-use netssh::{netssh_run, netssh_sessions, netssh_up};
+use std::time::Duration;
+use tauri::{Emitter, Manager, State};
 use transport::Transport;
-use tunnels::{Tunnel, TunnelInfo, Tunnels};
+use tunnels::{TunnelInfo, TunnelReq, Tunnels};
 use vault::Vault;
 
 /// Live sessions, keyed by the tab id the frontend assigns. Removing an entry
 /// drops its `Transport`, whose `Drop` tears down the reader/child.
 struct AppState {
-    // Arc so the control-socket listener thread can share them with the
-    // Tauri command handlers.
-    sessions: Arc<Mutex<HashMap<String, Box<dyn Transport>>>>,
-    meta: Arc<Mutex<HashMap<String, String>>>, // id -> human label, for the control socket
+    // Arc so the control-socket listener thread can share them with the Tauri
+    // command handlers. The values are Arc too: a handler clones the session
+    // out and releases this lock before any blocking I/O, so one stalled PTY
+    // can't freeze every other tab.
+    sessions: control::Sessions,
+    /// Agent-access policy and per-tab labels, shared with the control socket.
+    agent: Arc<Agent>,
+    /// tab id -> the control socket of that tab's ssh, for sftp/tunnels to ride.
+    ctl: Mutex<HashMap<String, PathBuf>>,
+    seq: AtomicU64,
+    /// Prod-send confirmations awaiting the operator's answer.
+    confirms: Arc<Mutex<HashMap<u64, SyncSender<bool>>>>,
 }
 
-/// Legacy SSH algorithm opt-ins for old network gear (old Cisco IOS, old
-/// RouterOS) that only offer SHA-1 kex, ssh-rsa host keys, and CBC ciphers.
-/// Appended with `+` so they extend — not replace — OpenSSH's modern defaults,
-/// and only when the session's `legacy` flag is set.
-///
-/// NB: `ssh-dss` is deliberately absent. OpenSSH 10.x dropped it entirely, and
-/// a single unknown token makes the whole option fatal (`Bad key types`), which
-/// would break *every* legacy connect. Any DSA-only host needs an old `ssh`.
-pub const LEGACY_SSH_OPTS: &[&str] = &[
-    "KexAlgorithms=+diffie-hellman-group14-sha1,diffie-hellman-group1-sha1,diffie-hellman-group-exchange-sha1",
-    "HostKeyAlgorithms=+ssh-rsa",
-    "PubkeyAcceptedAlgorithms=+ssh-rsa",
-    "Ciphers=+aes256-cbc,aes128-cbc,3des-cbc",
-    "MACs=+hmac-sha1",
-];
+impl AppState {
+    fn get(&self, id: &str) -> Option<Arc<dyn Transport>> {
+        self.sessions.lock().unwrap().get(id).cloned()
+    }
+
+    fn insert(&self, id: String, s: Arc<dyn Transport>) {
+        self.sessions.lock().unwrap().insert(id, s);
+    }
+
+    /// The live control socket of tab `via`, if it has one right now.
+    fn ctl_of(&self, via: Option<&str>) -> Option<PathBuf> {
+        let p = self.ctl.lock().unwrap().get(via?)?.clone();
+        p.exists().then_some(p)
+    }
+}
 
 fn local_shell_cmd() -> CommandBuilder {
     #[cfg(windows)]
@@ -96,14 +111,23 @@ fn ssh_path() -> String {
     }
 }
 
-fn insert(state: &State<AppState>, id: String, s: Box<dyn Transport>) {
-    state.sessions.lock().unwrap().insert(id, s);
+/// A per-session token for the auth marker. Not a secret from the local user
+/// (it is in ssh's argv) — it only has to be unguessable by the remote host.
+fn nonce() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut out = String::new();
+    for _ in 0..2 {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u64(stamp_ms());
+        out.push_str(&format!("{:016x}", h.finish()));
+    }
+    out
 }
 
 #[tauri::command]
 fn pty_spawn(id: String, rows: u16, cols: u16, app: tauri::AppHandle, state: State<AppState>) -> Result<(), String> {
-    let s = PtySession::spawn(id.clone(), local_shell_cmd(), rows, cols, app, None).map_err(|e| e.to_string())?;
-    insert(&state, id, Box::new(s));
+    let s = PtySession::spawn(id.clone(), local_shell_cmd(), rows, cols, app, None, None).map_err(|e| e.to_string())?;
+    state.insert(id, Arc::new(s));
     Ok(())
 }
 
@@ -123,52 +147,48 @@ fn ssh_connect(
     state: State<AppState>,
     vault: State<Mutex<Vault>>,
 ) -> Result<(), String> {
-    let host = host.trim().to_string();
-    if host.is_empty() {
-        return Err("host is required".into());
-    }
+    let target = Target { host: &host, user: user.as_deref(), port, legacy, jump: jump.as_deref() };
+    let via_jump = jump.as_deref().is_some_and(|j| !j.trim().is_empty());
 
-    // A stored password for this target is injected at the prompt (see pty.rs).
-    // Never leaves the backend; the frontend only ever gets to *set* it.
-    let secret = cred_id
-        .as_deref()
-        .and_then(|cid| vault.lock().unwrap().get(cid));
+    // A fresh control socket per spawn, so a reconnect never collides with the
+    // socket of the process it replaces.
+    let ctl = sshargs::control_path(&format!("{}x{}", state.seq.fetch_add(1, Ordering::Relaxed), id));
+    let mut args = target.options("-p", ctl.as_deref().map_or(Mux::None, Mux::Master))?;
 
-    let mut cmd = CommandBuilder::new(ssh_path());
-    if let Some(p) = port {
-        if p != 22 {
-            cmd.arg("-p");
-            cmd.arg(p.to_string());
-        }
-    }
-    if legacy {
-        for opt in LEGACY_SSH_OPTS {
-            cmd.arg("-o");
-            cmd.arg(opt);
-        }
-    }
     // Keepalive: probe every 30s, give up after 3 misses (~90s). Surfaces a
     // dead link as a clean exit (→ reconnect ⟳ / auto-reconnect) instead of a
     // tab wedged on a silently-dropped TCP session.
     for opt in ["ServerAliveInterval=30", "ServerAliveCountMax=3"] {
-        cmd.arg("-o");
-        cmd.arg(opt);
+        args.push("-o".into());
+        args.push(opt.into());
     }
-    // Bastion / jump host: let ssh build the ProxyJump chain. One or more
-    // comma-separated hops (user@host[:port]).
-    if let Some(j) = jump.as_deref().map(str::trim).filter(|j| !j.is_empty()) {
-        cmd.arg("-J");
-        cmd.arg(j);
-    }
-    // ssh handles its own host-key prompt and auth interactively in the PTY.
-    let target = match user {
-        Some(u) if !u.trim().is_empty() => format!("{}@{}", u.trim(), host),
-        _ => host,
-    };
-    cmd.arg(target);
 
-    let s = PtySession::spawn(id.clone(), cmd, rows, cols, app, secret).map_err(|e| e.to_string())?;
-    insert(&state, id, Box::new(s));
+    // A stored password for this target is typed at ssh's password prompt (see
+    // pty::AutoLogin). It never leaves the backend; the frontend only ever
+    // gets to *set* it. LocalCommand runs once the login has succeeded and
+    // prints the marker that disarms the auto-login for good.
+    let secret = cred_id
+        .as_deref()
+        .and_then(|cid| vault.lock().unwrap().get(cid));
+    let login = secret.map(|secret| {
+        let nonce = nonce();
+        args.push("-o".into());
+        args.push("PermitLocalCommand=yes".into());
+        args.push("-o".into());
+        args.push(format!("LocalCommand={}", pty::auth_marker_command(&nonce)));
+        AutoLogin::new(secret, host.trim(), via_jump, &nonce, std::time::Instant::now())
+    });
+
+    // ssh handles its own host-key prompt and auth interactively in the PTY.
+    let mut cmd = CommandBuilder::new(ssh_path());
+    cmd.args(target.finish(args)?);
+
+    let s = PtySession::spawn(id.clone(), cmd, rows, cols, app, login, ctl.clone()).map_err(|e| e.to_string())?;
+    match ctl {
+        Some(p) => state.ctl.lock().unwrap().insert(id.clone(), p),
+        None => state.ctl.lock().unwrap().remove(&id),
+    };
+    state.insert(id, Arc::new(s));
     Ok(())
 }
 
@@ -210,21 +230,29 @@ fn serial_connect(
         app,
     )
     .map_err(|e| e.to_string())?;
-    insert(&state, id, Box::new(s));
+    state.insert(id, Arc::new(s));
     Ok(())
 }
 
 #[tauri::command]
 fn pty_write(id: String, data: String, state: State<AppState>) -> Result<(), String> {
-    if let Some(s) = state.sessions.lock().unwrap().get(&id) {
+    if let Some(s) = state.get(&id) {
         s.write(data.as_bytes()).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
+/// The frontend has rendered `n` more bytes of this session's output.
+#[tauri::command]
+fn pty_ack(id: String, n: usize, state: State<AppState>) {
+    if let Some(s) = state.get(&id) {
+        s.ack(n);
+    }
+}
+
 #[tauri::command]
 fn pty_resize(id: String, rows: u16, cols: u16, state: State<AppState>) -> Result<(), String> {
-    if let Some(s) = state.sessions.lock().unwrap().get(&id) {
+    if let Some(s) = state.get(&id) {
         s.resize(rows, cols).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -234,13 +262,55 @@ fn pty_resize(id: String, rows: u16, cols: u16, state: State<AppState>) -> Resul
 fn session_close(id: String, state: State<AppState>) {
     // Dropping the removed Transport tears down its reader/child (and its log).
     state.sessions.lock().unwrap().remove(&id);
-    state.meta.lock().unwrap().remove(&id);
+    state.ctl.lock().unwrap().remove(&id);
+    state.agent.tabs.lock().unwrap().remove(&id);
 }
 
-/// Register a human label for a session (shown over the control socket).
+/// Update what the control socket knows about a tab: its label, environment
+/// tag, and whether it is shared with the agent. Absent fields are left alone.
 #[tauri::command]
-fn session_meta(id: String, label: String, state: State<AppState>) {
-    state.meta.lock().unwrap().insert(id, label);
+fn session_meta(id: String, label: Option<String>, env: Option<String>, agent: Option<bool>, state: State<AppState>) {
+    let mut tabs = state.agent.tabs.lock().unwrap();
+    let t = tabs.entry(id).or_default();
+    if let Some(l) = label {
+        t.label = l;
+    }
+    if let Some(e) = env {
+        t.env = e;
+    }
+    if let Some(a) = agent {
+        t.agent = a;
+    }
+}
+
+#[derive(Serialize)]
+struct AgentState {
+    enabled: bool,
+    send: bool,
+}
+
+#[tauri::command]
+fn agent_state(state: State<AppState>) -> AgentState {
+    AgentState {
+        enabled: state.agent.enabled.load(Ordering::Relaxed),
+        send: state.agent.send.load(Ordering::Relaxed),
+    }
+}
+
+/// Turn agent access on/off and choose read-only vs read+send. Not persisted:
+/// every launch starts with it off.
+#[tauri::command]
+fn agent_set(enabled: bool, send: bool, state: State<AppState>) {
+    state.agent.enabled.store(enabled, Ordering::Relaxed);
+    state.agent.send.store(enabled && send, Ordering::Relaxed);
+}
+
+/// The operator's answer to an `agent://confirm` prompt.
+#[tauri::command]
+fn agent_confirm(req: u64, allow: bool, state: State<AppState>) {
+    if let Some(tx) = state.confirms.lock().unwrap().remove(&req) {
+        let _ = tx.send(allow);
+    }
 }
 
 fn sanitize(name: &str) -> String {
@@ -258,15 +328,14 @@ fn sanitize(name: &str) -> String {
 fn log_start(id: String, name: String, app: tauri::AppHandle, state: State<AppState>) -> Result<String, String> {
     let path = evidence_dir(&app, "logs")?.join(format!("{}-{}.log", sanitize(&name), stamp()));
     let path_str = path.to_string_lossy().into_owned();
-    let sessions = state.sessions.lock().unwrap();
-    let s = sessions.get(&id).ok_or("no such session")?;
+    let s = state.get(&id).ok_or("no such session")?;
     s.set_log(Some(&path_str)).map_err(|e| e.to_string())?;
     Ok(path_str)
 }
 
 #[tauri::command]
 fn log_stop(id: String, state: State<AppState>) -> Result<(), String> {
-    if let Some(s) = state.sessions.lock().unwrap().get(&id) {
+    if let Some(s) = state.get(&id) {
         s.set_log(None).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -275,19 +344,22 @@ fn log_stop(id: String, state: State<AppState>) -> Result<(), String> {
 fn evidence_dir(app: &tauri::AppHandle, sub: &str) -> Result<PathBuf, String> {
     let dir = app.path().app_config_dir().map_err(|e| e.to_string())?.join(sub);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
-    }
+    evidence::private_dir(&dir);
     Ok(dir)
 }
 
-fn stamp() -> u64 {
+fn stamp_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
+        .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
+}
+
+/// Filename timestamp: seconds, plus milliseconds so two captures of the same
+/// session within one second get distinct files.
+fn stamp() -> String {
+    let ms = stamp_ms();
+    format!("{}.{:03}", ms / 1000, ms % 1000)
 }
 
 /// Start an asciinema cast recording of the session (replayable evidence).
@@ -295,15 +367,14 @@ fn stamp() -> u64 {
 fn cast_start(id: String, name: String, cols: u16, rows: u16, app: tauri::AppHandle, state: State<AppState>) -> Result<String, String> {
     let path = evidence_dir(&app, "casts")?.join(format!("{}-{}.cast", sanitize(&name), stamp()));
     let path_str = path.to_string_lossy().into_owned();
-    let sessions = state.sessions.lock().unwrap();
-    let s = sessions.get(&id).ok_or("no such session")?;
+    let s = state.get(&id).ok_or("no such session")?;
     s.set_cast(Some(&path_str), cols, rows).map_err(|e| e.to_string())?;
     Ok(path_str)
 }
 
 #[tauri::command]
 fn cast_stop(id: String, state: State<AppState>) -> Result<(), String> {
-    if let Some(s) = state.sessions.lock().unwrap().get(&id) {
+    if let Some(s) = state.get(&id) {
         s.set_cast(None, 0, 0).map_err(|e| e.to_string())?;
     }
     Ok(())
@@ -341,8 +412,12 @@ fn snippets_save(app: tauri::AppHandle, snippets: Vec<Snippet>) -> Result<(), St
 /// A generic frontend-owned JSON blob (workspace layout, macros, triggers).
 /// The backend stays dumb about the shape — it only persists the string under a
 /// validated key, so one primitive serves every frontend-defined store.
+fn valid_blob_key(key: &str) -> bool {
+    !key.is_empty() && key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+}
+
 fn blob_path(app: &tauri::AppHandle, key: &str) -> Result<PathBuf, String> {
-    if key.is_empty() || !key.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+    if !valid_blob_key(key) {
         return Err("invalid key".into());
     }
     Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join(format!("{key}.json")))
@@ -363,7 +438,14 @@ fn blob_save(app: tauri::AppHandle, key: String, data: String) -> Result<(), Str
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&path, data).map_err(|e| e.to_string())
+    write_private(&path, data.as_bytes())
+}
+
+/// Write a whole file, owner-only.
+fn write_private(path: &std::path::Path, data: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut f = evidence::create_private(path, false).map_err(|e| e.to_string())?;
+    f.write_all(data).map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]
@@ -386,11 +468,46 @@ fn evidence_kind(kind: &str) -> Result<&'static str, String> {
 /// Save a config snapshot (the current scrollback of a device tab) under the
 /// 0700 `configs` dir, for later diffing. Named `<host>-<stamp>.txt` so
 /// snapshots of the same device sort and group together.
-#[tauri::command]
+#[tauri::command(async)]
 fn snapshot_save(host: String, text: String, app: tauri::AppHandle) -> Result<String, String> {
     let path = evidence_dir(&app, "configs")?.join(format!("{}-{}.txt", sanitize(&host), stamp()));
-    std::fs::write(&path, text).map_err(|e| e.to_string())?;
-    Ok(path.to_string_lossy().into_owned())
+    write_private(&path, text.as_bytes())?;
+    let stored = evidence::seal(&path).map_err(|e| format!("{e:#}"))?.unwrap_or(path);
+    Ok(stored.to_string_lossy().into_owned())
+}
+
+#[derive(Serialize)]
+struct SealState {
+    on: bool,
+    /// Sealing needs the vault's keypair to exist.
+    available: bool,
+}
+
+fn seal_marker(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    Ok(app.path().app_config_dir().map_err(|e| e.to_string())?.join("seal-evidence"))
+}
+
+#[tauri::command]
+fn evidence_seal_get(vault: State<Mutex<Vault>>) -> SealState {
+    SealState { on: evidence::sealing(), available: vault.lock().unwrap().pub_path().exists() }
+}
+
+/// Turn sealing of finished logs / casts / snapshots on or off (persisted).
+#[tauri::command]
+fn evidence_seal_set(on: bool, app: tauri::AppHandle, vault: State<Mutex<Vault>>) -> Result<(), String> {
+    let marker = seal_marker(&app)?;
+    if on {
+        let pubk = vault.lock().unwrap().pub_path().to_path_buf();
+        if !pubk.exists() {
+            return Err("create the vault first — evidence is sealed to its key".into());
+        }
+        write_private(&marker, b"")?;
+        evidence::set_seal(Some(pubk));
+    } else {
+        let _ = std::fs::remove_file(&marker);
+        evidence::set_seal(None);
+    }
+    Ok(())
 }
 
 /// List captured session logs / casts (newest first) for the in-app browser.
@@ -424,11 +541,33 @@ const EVIDENCE_READ_CAP: u64 = 256 * 1024;
 
 /// Read the tail of an evidence file (capped) for in-app viewing. `name` is
 /// re-sanitised and re-joined to the evidence dir, so it can't escape it.
-#[tauri::command]
-fn evidence_read(kind: String, name: String, app: tauri::AppHandle) -> Result<String, String> {
+#[tauri::command(async)]
+fn evidence_read(
+    kind: String,
+    name: String,
+    passphrase: Option<String>,
+    app: tauri::AppHandle,
+    vault: State<Mutex<Vault>>,
+) -> Result<String, String> {
     use std::io::{Read, Seek, SeekFrom};
     let dir = evidence_dir(&app, evidence_kind(&kind)?)?;
     let path = dir.join(sanitize(&name));
+    if evidence::is_sealed(&name) {
+        // Decrypted into memory only, and capped like a plaintext read.
+        let key = vault.lock().unwrap().key_path().to_path_buf();
+        let pass = zeroize::Zeroizing::new(passphrase.unwrap_or_default());
+        let plain = evidence::unseal(&path, &key, &pass).map_err(|e| e.to_string())?;
+        let cap = EVIDENCE_READ_CAP as usize;
+        let (prefix, tail) = if plain.len() > cap {
+            (
+                format!("… (showing last {} KB of {} KB)\n\n", cap / 1024, plain.len() / 1024),
+                &plain[plain.len() - cap..],
+            )
+        } else {
+            (String::new(), &plain[..])
+        };
+        return Ok(prefix + &String::from_utf8_lossy(tail));
+    }
     let mut f = std::fs::File::open(&path).map_err(|e| e.to_string())?;
     let len = f.metadata().map_err(|e| e.to_string())?.len();
     let mut prefix = String::new();
@@ -474,124 +613,69 @@ fn evidence_reveal(kind: String, name: String, app: tauri::AppHandle) -> Result<
     Ok(())
 }
 
+/// Open a forward. Rides the tab's own connection when it has a live control
+/// socket; otherwise a separate headless `ssh -N`.
+#[tauri::command(async)]
+fn tunnel_open(req: TunnelReq, state: State<AppState>, tunnels: State<Tunnels>) -> Result<TunnelInfo, String> {
+    let ctl = state.ctl_of(req.via.as_deref());
+    tunnels.open(&ssh_path(), &req, ctl, &stamp())
+}
+
+/// List live tunnels, dropping any whose connection has gone.
+#[tauri::command(async)]
+fn tunnel_list(tunnels: State<Tunnels>) -> Vec<TunnelInfo> {
+    tunnels.list()
+}
+
+#[tauri::command(async)]
+fn tunnel_close(id: String, tunnels: State<Tunnels>) {
+    tunnels.close(&id);
+}
+
+/// Connection parameters for the SFTP panel. `via` is the tab it was opened
+/// from, whose authenticated connection it rides when possible.
 #[derive(serde::Deserialize)]
-struct TunnelReq {
-    kind: String,       // "local" | "remote" | "dynamic"
-    bind: String,       // local: "127.0.0.1:8080"; dynamic: the SOCKS bind
-    dest: Option<String>, // local/remote: "10.0.0.1:80"
+struct SftpReq {
     host: String,
-    user: Option<String>,
     port: Option<u16>,
+    user: Option<String>,
     legacy: bool,
     jump: Option<String>,
+    via: Option<String>,
 }
 
-/// Open a tracked `ssh -N` forward. Headless (BatchMode) so it uses key/agent
-/// auth and fails fast instead of hanging on a password prompt with no tty.
-#[tauri::command]
-fn tunnel_open(req: TunnelReq, tunnels: State<Tunnels>) -> Result<TunnelInfo, String> {
-    let host = req.host.trim();
-    if host.is_empty() {
-        return Err("host is required".into());
-    }
-    let bind = req.bind.trim();
-    if bind.is_empty() {
-        return Err("bind address/port is required".into());
-    }
-    // The -L/-R/-D argument, also shown in the UI.
-    let (flag, spec) = match req.kind.as_str() {
-        "dynamic" => ("-D", bind.to_string()),
-        "local" | "remote" => {
-            let dest = req.dest.as_deref().map(str::trim).unwrap_or("");
-            if dest.is_empty() {
-                return Err("destination host:port is required".into());
-            }
-            (if req.kind == "local" { "-L" } else { "-R" }, format!("{bind}:{dest}"))
-        }
-        _ => return Err("unknown tunnel kind".into()),
+fn with_sftp<T>(
+    req: &SftpReq,
+    state: &State<AppState>,
+    f: impl FnOnce(&sftp::Conn) -> anyhow::Result<T>,
+) -> Result<T, String> {
+    let ctl = state.ctl_of(req.via.as_deref());
+    let conn = sftp::Conn {
+        target: Target {
+            host: &req.host,
+            user: req.user.as_deref(),
+            port: req.port,
+            legacy: req.legacy,
+            jump: req.jump.as_deref(),
+        },
+        ctl: ctl.as_deref(),
     };
-
-    let mut cmd = std::process::Command::new(ssh_path());
-    cmd.arg("-N") // no remote command, just the forward
-        .arg("-o").arg("BatchMode=yes")
-        .arg("-o").arg("ExitOnForwardFailure=yes")
-        .arg("-o").arg("ServerAliveInterval=30");
-    if req.legacy {
-        for opt in LEGACY_SSH_OPTS {
-            cmd.arg("-o").arg(opt);
-        }
-    }
-    if let Some(j) = req.jump.as_deref().map(str::trim).filter(|j| !j.is_empty()) {
-        cmd.arg("-J").arg(j);
-    }
-    if let Some(p) = req.port {
-        if p != 22 {
-            cmd.arg("-p").arg(p.to_string());
-        }
-    }
-    cmd.arg(flag).arg(&spec);
-    let target = match req.user.as_deref().map(str::trim).filter(|u| !u.is_empty()) {
-        Some(u) => format!("{u}@{host}"),
-        None => host.to_string(),
-    };
-    cmd.arg(&target);
-
-    let child = cmd.spawn().map_err(|e| e.to_string())?;
-    let id = format!("tnl-{}-{}", stamp(), child.id());
-    let info = TunnelInfo { id: id.clone(), kind: req.kind, spec, target };
-    tunnels.0.lock().unwrap().insert(id, Tunnel { child, info: info.clone() });
-    Ok(info)
+    f(&conn).map_err(|e| e.to_string())
 }
 
-/// List live tunnels, reaping any whose `ssh` has exited (e.g. a failed forward
-/// with ExitOnForwardFailure).
-#[tauri::command]
-fn tunnel_list(tunnels: State<Tunnels>) -> Vec<TunnelInfo> {
-    let mut map = tunnels.0.lock().unwrap();
-    map.retain(|_, t| !matches!(t.child.try_wait(), Ok(Some(_))));
-    let mut out: Vec<TunnelInfo> = map.values().map(|t| t.info.clone()).collect();
-    out.sort_by(|a, b| a.id.cmp(&b.id));
-    out
+#[tauri::command(async)]
+fn sftp_list(req: SftpReq, path: String, state: State<AppState>) -> Result<Vec<sftp::Entry>, String> {
+    with_sftp(&req, &state, |c| sftp::list(c, &path))
 }
 
-#[tauri::command]
-fn tunnel_close(id: String, tunnels: State<Tunnels>) {
-    tunnels.0.lock().unwrap().remove(&id); // Drop kills the child
+#[tauri::command(async)]
+fn sftp_get(req: SftpReq, remote: String, local: String, state: State<AppState>) -> Result<(), String> {
+    with_sftp(&req, &state, |c| sftp::get(c, &remote, &local))
 }
 
-#[tauri::command]
-fn sftp_list(
-    host: String,
-    port: Option<u16>,
-    user: Option<String>,
-    legacy: bool,
-    path: String,
-) -> Result<Vec<sftp::Entry>, String> {
-    sftp::list(&host, port, user.as_deref(), legacy, &path).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn sftp_get(
-    host: String,
-    port: Option<u16>,
-    user: Option<String>,
-    legacy: bool,
-    remote: String,
-    local: String,
-) -> Result<(), String> {
-    sftp::get(&host, port, user.as_deref(), legacy, &remote, &local).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn sftp_put(
-    host: String,
-    port: Option<u16>,
-    user: Option<String>,
-    legacy: bool,
-    local: String,
-    remote: String,
-) -> Result<(), String> {
-    sftp::put(&host, port, user.as_deref(), legacy, &local, &remote).map_err(|e| e.to_string())
+#[tauri::command(async)]
+fn sftp_put(req: SftpReq, local: String, remote: String, state: State<AppState>) -> Result<(), String> {
+    with_sftp(&req, &state, |c| sftp::put(c, &local, &remote))
 }
 
 #[derive(Serialize)]
@@ -611,12 +695,12 @@ fn vault_status(vault: State<Mutex<Vault>>) -> VaultStatus {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn vault_init(passphrase: String, vault: State<Mutex<Vault>>) -> Result<(), String> {
     vault.lock().unwrap().init(&passphrase).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn vault_unlock(passphrase: String, vault: State<Mutex<Vault>>) -> Result<(), String> {
     vault.lock().unwrap().unlock(&passphrase).map_err(|e| e.to_string())
 }
@@ -631,36 +715,66 @@ fn vault_ids(vault: State<Mutex<Vault>>) -> Vec<String> {
     vault.lock().unwrap().ids()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn vault_set(id: String, secret: String, vault: State<Mutex<Vault>>) -> Result<(), String> {
     vault.lock().unwrap().set(id, secret).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn vault_delete(id: String, vault: State<Mutex<Vault>>) -> Result<(), String> {
     vault.lock().unwrap().delete(&id).map_err(|e| e.to_string())
 }
 
 fn main() {
     tauri::Builder::default()
-        .manage(AppState {
-            sessions: Arc::new(Mutex::new(HashMap::new())),
-            meta: Arc::new(Mutex::new(HashMap::new())),
-        })
         .manage(Tunnels::default())
         .setup(|app| {
-            // The vault's file paths live in the app config dir, only known at
-            // runtime — so it's managed here rather than at build time.
+            // Everything under here — vault, sessions, logs, the control
+            // socket — is the operator's alone.
             let dir = app.path().app_config_dir()?;
             std::fs::create_dir_all(&dir).ok();
-            app.manage(Mutex::new(Vault::new(dir.clone())));
+            evidence::private_dir(&dir);
 
-            // Control socket so the Claude Code MCP bridge can drive sessions.
-            let st = app.state::<AppState>();
+            // The vault's file paths live in the app config dir, only known at
+            // runtime — so it's managed here rather than at build time.
+            let vault = Vault::new(dir.clone());
+            if dir.join("seal-evidence").exists() && vault.pub_path().exists() {
+                evidence::set_seal(Some(vault.pub_path().to_path_buf()));
+            }
+            app.manage(Mutex::new(vault));
+
+            let logs = dir.join("logs");
+            std::fs::create_dir_all(&logs).ok();
+            evidence::private_dir(&logs);
+            let state = AppState {
+                sessions: Arc::new(Mutex::new(HashMap::new())),
+                agent: Arc::new(Agent { audit: Some(logs.join("agent-audit.jsonl")), ..Agent::default() }),
+                ctl: Mutex::new(HashMap::new()),
+                seq: AtomicU64::new(0),
+                confirms: Arc::new(Mutex::new(HashMap::new())),
+            };
+
+            // Control socket so the Claude Code MCP bridge can drive sessions
+            // (inert until agent access is switched on in the window). A send
+            // to a prod tab is put to the operator and waits for the answer.
             let sock = std::env::var("FERRULE_SOCK")
                 .map(PathBuf::from)
                 .unwrap_or_else(|_| dir.join("control.sock"));
-            control::start(sock, st.sessions.clone(), st.meta.clone());
+            let (handle, confirms, next) = (app.handle().clone(), state.confirms.clone(), AtomicU64::new(1));
+            let confirm = move |id: &str, label: &str, data: &str| {
+                let req = next.fetch_add(1, Ordering::Relaxed);
+                let (tx, rx) = sync_channel(1);
+                confirms.lock().unwrap().insert(req, tx);
+                let _ = handle.emit(
+                    "agent://confirm",
+                    serde_json::json!({ "req": req, "id": id, "label": label, "data": data }),
+                );
+                let allow = rx.recv_timeout(Duration::from_secs(60)).unwrap_or(false);
+                confirms.lock().unwrap().remove(&req);
+                allow
+            };
+            control::start(sock, state.sessions.clone(), state.agent.clone(), Arc::new(confirm));
+            app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -669,9 +783,13 @@ fn main() {
             list_serial_ports,
             serial_connect,
             pty_write,
+            pty_ack,
             pty_resize,
             session_close,
             session_meta,
+            agent_state,
+            agent_set,
+            agent_confirm,
             log_start,
             log_stop,
             cast_start,
@@ -686,6 +804,8 @@ fn main() {
             evidence_read,
             evidence_reveal,
             snapshot_save,
+            evidence_seal_get,
+            evidence_seal_set,
             tunnel_open,
             tunnel_list,
             tunnel_close,
@@ -710,7 +830,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{evidence_kind, sanitize};
+    use super::{evidence_kind, sanitize, valid_blob_key};
 
     #[test]
     fn sanitize_keeps_safe_chars_only() {
@@ -732,7 +852,7 @@ mod tests {
     // never traverse out of the config dir.
     #[test]
     fn blob_key_rejects_traversal() {
-        let ok = |k: &str| k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') && !k.is_empty();
+        let ok = valid_blob_key;
         assert!(ok("workspace"));
         assert!(ok("macros"));
         assert!(!ok("../evil"));

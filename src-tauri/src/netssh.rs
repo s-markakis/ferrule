@@ -78,7 +78,7 @@ pub fn request(req: &Value, timeout_secs: u64) -> Result<Value> {
 }
 } // mod unix_impl
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn netssh_up() -> bool {
     request(&json!({ "op": "ping" }), 5)
         .ok()
@@ -86,12 +86,12 @@ pub fn netssh_up() -> bool {
         .unwrap_or(false)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn netssh_sessions() -> Result<Value, String> {
     request(&json!({ "op": "sessions" }), 10).map_err(|e| e.to_string())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn netssh_run(sid: String, cmd: String) -> Result<Value, String> {
     request(&json!({ "op": "run", "sid": sid, "cmd": cmd }), 130).map_err(|e| e.to_string())
 }

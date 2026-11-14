@@ -41,7 +41,7 @@ fn qsafe_path() -> String {
 /// trimmed stderr as the error. Our payloads are small (passphrase, a few KB of
 /// JSON) — well under a pipe buffer — so writing stdin before draining stdout
 /// cannot deadlock.
-fn run_qsafe(args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn run_qsafe(args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
     let mut child = Command::new(qsafe_path())
         .args(args)
         .stdin(Stdio::piped())
@@ -55,7 +55,7 @@ fn run_qsafe(args: &[&str], input: &[u8]) -> Result<Vec<u8>> {
     } // dropping stdin closes it so qsafe sees EOF
     let out = child.wait_with_output()?;
     if !out.status.success() {
-        bail!("{}", String::from_utf8_lossy(&out.stderr).trim().to_string());
+        bail!("{}", String::from_utf8_lossy(&out.stderr).trim());
     }
     Ok(out.stdout)
 }
@@ -137,9 +137,10 @@ impl Vault {
                 ],
                 &input,
             )?);
-            let plain: HashMap<String, String> =
-                serde_json::from_slice(&plaintext).unwrap_or_default();
-            self.creds = plain.into_iter().map(|(k, v)| (k, Zeroizing::new(v))).collect();
+            // Fail closed: if this isn't the map we wrote, refuse to unlock.
+            // Treating it as "empty" would let the next save overwrite every
+            // stored credential with an empty vault.
+            self.creds = parse_creds(&plaintext)?;
         } else {
             self.creds.clear();
         }
@@ -176,12 +177,22 @@ impl Vault {
     }
 
     /// Internal: fetch a secret for injection. Never exposed as a command.
-    pub fn get(&self, id: &str) -> Option<String> {
+    pub fn get(&self, id: &str) -> Option<Zeroizing<String>> {
         if self.unlocked {
-            self.creds.get(id).map(|z| z.as_str().to_string())
+            self.creds.get(id).cloned()
         } else {
             None
         }
+    }
+
+    /// The secret key file (passphrase-protected) — for unsealing evidence.
+    pub fn key_path(&self) -> &Path {
+        &self.key_path
+    }
+
+    /// The public key file — what evidence is sealed to.
+    pub fn pub_path(&self) -> &Path {
+        &self.pub_path
     }
 
     /// Re-encrypt the in-memory creds to the vault's public key (no passphrase).
@@ -192,9 +203,79 @@ impl Vault {
             self.creds.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let json = Zeroizing::new(serde_json::to_vec(&plain)?);
         let pubk = self.pub_path.to_string_lossy().into_owned();
-        let vault = self.vault_path.to_string_lossy().into_owned();
-        run_qsafe(&["encrypt", "-r", &pubk, "--force", "-", &vault], &json)
-            .context("vault encrypt failed")?;
+        // Encrypt to a sibling and rename over the vault: a crash or a failed
+        // encrypt mid-write must leave the previous vault intact.
+        let tmp = self.vault_path.with_extension("qsafe.tmp");
+        let tmp_s = tmp.to_string_lossy().into_owned();
+        if let Err(e) = run_qsafe(&["encrypt", "-r", &pubk, "--force", "-", &tmp_s], &json) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e).context("vault encrypt failed");
+        }
+        std::fs::rename(&tmp, &self.vault_path).context("replacing the vault failed")?;
         Ok(())
+    }
+}
+
+fn parse_creds(plaintext: &[u8]) -> Result<HashMap<String, Zeroizing<String>>> {
+    let plain: HashMap<String, String> = serde_json::from_slice(plaintext)
+        .map_err(|_| anyhow::anyhow!("vault decrypted but its contents are not a credential map — refusing to load it"))?;
+    Ok(plain.into_iter().map(|(k, v)| (k, Zeroizing::new(v))).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // End-to-end against the real qsafe binary; skipped where it isn't installed
+    // (CI). Covers the atomic save and evidence sealing, which only qsafe can prove.
+    #[test]
+    fn roundtrip_with_real_qsafe() {
+        if Command::new(qsafe_path()).arg("--version").output().is_err() {
+            eprintln!("qsafe not installed — skipping");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("ferrule-vault-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut v = Vault::new(dir.clone());
+        v.init("correct horse").unwrap();
+        v.set("admin@10.0.0.1:22".into(), "pw1".into()).unwrap();
+        v.set("admin@10.0.0.2:22".into(), "pw2".into()).unwrap();
+        assert!(!dir.join("vault.qsafe.tmp").exists(), "temp file renamed away");
+        v.lock();
+        assert!(v.get("admin@10.0.0.1:22").is_none());
+
+        assert!(v.unlock("wrong").is_err());
+        assert!(!v.is_unlocked());
+        v.unlock("correct horse").unwrap();
+        assert_eq!(v.get("admin@10.0.0.2:22").unwrap().as_str(), "pw2");
+        assert_eq!(v.count(), 2);
+
+        // Evidence sealed to the vault key reads back only with the passphrase.
+        let log = dir.join("sw1.log");
+        std::fs::write(&log, b"snmp-server community s3cret RO\n").unwrap();
+        crate::evidence::set_seal(Some(v.pub_path().to_path_buf()));
+        let sealed = crate::evidence::seal(&log).unwrap().unwrap();
+        crate::evidence::set_seal(None);
+        assert!(!log.exists(), "plaintext removed after sealing");
+        assert!(crate::evidence::is_sealed(&sealed.to_string_lossy()));
+        let raw = std::fs::read(&sealed).unwrap();
+        assert!(!raw.windows(6).any(|w| w == b"s3cret"));
+        assert!(crate::evidence::unseal(&sealed, v.key_path(), "wrong").is_err());
+        let plain = crate::evidence::unseal(&sealed, v.key_path(), "correct horse").unwrap();
+        assert_eq!(&plain[..], b"snmp-server community s3cret RO\n");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn creds_parse_or_fail_closed() {
+        let ok = parse_creds(br#"{"admin@10.0.0.1:22":"pw"}"#).unwrap();
+        assert_eq!(ok["admin@10.0.0.1:22"].as_str(), "pw");
+        assert!(parse_creds(b"{}").unwrap().is_empty());
+        for bad in [&b""[..], b"not json", b"[1,2]", br#"{"a":1}"#, b"{\"a\":\"b\""] {
+            assert!(parse_creds(bad).is_err(), "{:?} must not load as an empty vault", String::from_utf8_lossy(bad));
+        }
     }
 }

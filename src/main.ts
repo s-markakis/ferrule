@@ -22,6 +22,9 @@ import type { Workspace } from "./manager";
 import type { PaletteCommand } from "./palette";
 import { initPalette, openPalette } from "./palette";
 import { initialDark, setTheme } from "./theme";
+import { b64ToBytes } from "./wire";
+import type { ExitInfo } from "./wire";
+import { initAgent, agentCommands, agentMode } from "./agent";
 import { currentFontSize, setGlobalFontSize } from "./session";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
@@ -112,10 +115,13 @@ const mgr = new SessionManager(
 );
 
 // Backend output routed to the tab that owns it.
-listen<{ id: string; data: number[] }>("pty://data", (e) =>
-  mgr.route(e.payload.id, new Uint8Array(e.payload.data))
+listen<{ id: string; b64: string }>("pty://data", (e) =>
+  mgr.route(e.payload.id, b64ToBytes(e.payload.b64))
 );
-listen<{ id: string }>("pty://exit", (e) => mgr.markClosed(e.payload.id));
+listen<{ id: string } & ExitInfo>("pty://exit", (e) => {
+  mgr.markClosed(e.payload.id, { code: e.payload.code ?? null, auth_failed: !!e.payload.auth_failed });
+  updateInfo();
+});
 
 window.addEventListener("resize", () => mgr.fitActive());
 
@@ -423,12 +429,12 @@ themeBtn.addEventListener("click", () => {
 });
 // Panel openers (reached via the ⌘K palette — no longer toolbar buttons).
 function doSftp() {
-  const s = mgr.active;
-  if (!s || s.spec.kind !== "ssh") {
+  const ssh = mgr.activeSsh();
+  if (!ssh) {
     status("SFTP needs an active SSH tab");
     return;
   }
-  openSftp({ host: s.spec.host, user: s.spec.user, port: s.spec.port, legacy: s.spec.legacy });
+  openSftp(ssh);
 }
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !pasteModal.classList.contains("hidden")) closePaste();
@@ -519,6 +525,9 @@ function updateInfo() {
   const parts = [`${mgr.count} tab${mgr.count === 1 ? "" : "s"}`];
   if (s && s.device !== "unknown") parts.push(s.device);
   if (mgr.isBroadcasting) parts.push("cast ON");
+  if (agentMode() !== "off") {
+    parts.push(`agent ${agentMode() === "send" ? "read+send" : "read-only"} (${mgr.sharedCount} shared)`);
+  }
   (document.getElementById("sbInfo") as HTMLElement).textContent = parts.join("  ·  ");
 }
 
@@ -623,14 +632,30 @@ initMacros({
 });
 initEvidence();
 initTunnels({
-  getActiveSsh: () => {
-    const s = mgr.active;
-    if (!s || s.spec.kind !== "ssh") return null;
-    return { host: s.spec.host, user: s.spec.user, port: s.spec.port, legacy: s.spec.legacy, jump: s.spec.jump };
-  },
+  getActiveSsh: () => mgr.activeSsh(),
 });
 initConfigs({ getSnapshot: () => mgr.activeSnapshot() });
 initBridge();
+initAgent({
+  status,
+  toggleShare: () => mgr.toggleAgentShare(),
+  refresh: updateInfo,
+});
+
+// Seal finished logs / casts / snapshots to the vault key (see evidence.rs).
+async function toggleSeal() {
+  try {
+    const st = await invoke<{ on: boolean; available: boolean }>("evidence_seal_get");
+    await invoke("evidence_seal_set", { on: !st.on });
+    status(
+      st.on
+        ? "evidence sealing off — new captures stay plaintext"
+        : "evidence sealing ON — finished logs, casts and snapshots are encrypted to the vault key"
+    );
+  } catch (e) {
+    status(`${e}`);
+  }
+}
 
 // Command palette — reuses existing button handlers via .click() to stay DRY;
 // tabs and saved sessions are added fresh each time it opens.
@@ -661,6 +686,8 @@ function buildCommands(): PaletteCommand[] {
       title: mgr.isAutoReconnect ? "Auto-reconnect: ON → turn off" : "Auto-reconnect dropped links",
       run: () => status(mgr.setAutoReconnect(!mgr.isAutoReconnect) ? "auto-reconnect ON" : "auto-reconnect off"),
     },
+    { title: "Evidence: toggle sealing (encrypt at rest)", run: () => void toggleSeal() },
+    ...agentCommands(),
     { title: "Open netssh console", run: openBridge },
     { title: "Open copilot (ai)", run: openCopilot },
     { title: "Save active session to tree (★)", run: () => clickBtn("save") },

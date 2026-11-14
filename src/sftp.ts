@@ -7,11 +7,16 @@ interface Entry {
   size: number;
 }
 
+// The connection the panel was opened for. `via` is the tab id: the backend
+// rides that tab's authenticated connection when it can, so password and
+// jump-host sessions work without a second login.
 export interface SftpTarget {
+  via: string;
   host: string;
   user?: string;
   port?: number;
   legacy: boolean;
+  jump?: string;
 }
 
 let target: SftpTarget | null = null;
@@ -54,7 +59,7 @@ async function refresh() {
   ($("sftpPath") as HTMLInputElement).value = path;
   status("listing…");
   try {
-    const entries = await invoke<Entry[]>("sftp_list", { ...target, path });
+    const entries = await invoke<Entry[]>("sftp_list", { req: target, path });
     renderList(entries);
     status(`${entries.length} items`);
   } catch (e) {
@@ -109,7 +114,7 @@ async function download(name: string) {
   const local = localDir.endsWith("/") ? localDir + name : localDir + "/" + name;
   status(`downloading ${name}…`);
   try {
-    await invoke("sftp_get", { ...target, remote: join(path, name), local });
+    await invoke("sftp_get", { req: target, remote: join(path, name), local });
     status(`downloaded → ${local}`);
   } catch (e) {
     status(`${e}`);
@@ -126,7 +131,7 @@ async function upload() {
   const name = local.split("/").pop() || local;
   status(`uploading ${name}…`);
   try {
-    await invoke("sftp_put", { ...target, local, remote: join(path, name) });
+    await invoke("sftp_put", { req: target, local, remote: join(path, name) });
     status(`uploaded ${name} → ${path}`);
     void refresh();
   } catch (e) {
@@ -152,7 +157,7 @@ async function uploadDropped(paths: string[]) {
     const name = local.split("/").pop() || local;
     status(`uploading ${name}…`);
     try {
-      await invoke("sftp_put", { ...target, local, remote: join(path, name) });
+      await invoke("sftp_put", { req: target, local, remote: join(path, name) });
     } catch (e) {
       status(`${name}: ${e}`);
       return;

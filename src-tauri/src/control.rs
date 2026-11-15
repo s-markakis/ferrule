@@ -256,7 +256,7 @@ mod tests {
         fn resize(&self, _: u16, _: u16) -> Result<()> {
             Ok(())
         }
-        fn set_log(&self, _: Option<&str>) -> Result<()> {
+        fn set_log(&self, _: Option<&str>, _: bool) -> Result<()> {
             Ok(())
         }
         fn set_cast(&self, _: Option<&str>, _: u16, _: u16) -> Result<()> {

@@ -1377,3 +1377,44 @@ body {
   outline: none;
   border-color: var(--line2);
 }
+
+/* Connect bar: serial framing + flow control. */
+#framing {
+  width: 42px;
+}
+#framing,
+#flow,
+#treeFilter {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 3px 6px;
+  font: inherit;
+}
+#treeFilter {
+  margin: 6px 8px 0;
+}
+#treeFilter:focus,
+#framing:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+/* Folder header: label + "open all". */
+.folder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.folder-open {
+  background: none;
+  border: none;
+  color: var(--muted);
+  font-size: 9px;
+  cursor: pointer;
+  padding: 0 4px;
+}
+.folder-open:hover {
+  color: var(--accent);
+}

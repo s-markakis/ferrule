@@ -258,8 +258,8 @@ impl Transport for PtySession {
         Ok(())
     }
 
-    fn set_log(&self, path: Option<&str>) -> Result<()> {
-        self.tee.set_log(path)
+    fn set_log(&self, path: Option<&str>, plain: bool) -> Result<()> {
+        self.tee.set_log(path, plain)
     }
 
     fn set_cast(&self, path: Option<&str>, cols: u16, rows: u16) -> Result<()> {

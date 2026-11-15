@@ -6,7 +6,8 @@
 //! short read timeout keeps the thread responsive to the stop flag so a
 //! replaced session doesn't leave a thread blocked on a vanished device.
 
-use crate::transport::{spawn_out, Exit, Flow, Tee, Transport};
+use crate::transport::{spawn_out, Divert, DivertLink, Exit, Flow, Tee, Transport};
+use crate::xmodem::Link;
 use anyhow::Result;
 use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
 use std::io::{self, Read, Write};
@@ -20,6 +21,7 @@ pub struct SerialSession {
     stop: Arc<AtomicBool>,
     tee: Tee,
     flow: Arc<Flow>,
+    divert: Divert,
 }
 
 impl SerialSession {
@@ -72,12 +74,18 @@ impl SerialSession {
         let flow = Arc::new(Flow::default());
         let out = spawn_out(app, id, flow.clone());
 
+        let divert = Divert::default();
+        let divert_reader = divert.clone();
+
         thread::spawn(move || {
             let mut buf = [0u8; 4096];
             while !stop_reader.load(Ordering::Relaxed) {
                 match reader.read(&mut buf) {
                     Ok(0) => {}
                     Ok(n) => {
+                        if divert_reader.take(&buf[..n]) {
+                            continue; // a file transfer owns the line
+                        }
                         out.data(&buf[..n]);
                         tee_reader.feed(&buf[..n]);
                     }
@@ -97,6 +105,7 @@ impl SerialSession {
             stop,
             tee,
             flow,
+            divert,
         })
     }
 }
@@ -114,8 +123,27 @@ impl Transport for SerialSession {
         Ok(())
     }
 
-    fn set_log(&self, path: Option<&str>) -> Result<()> {
-        self.tee.set_log(path)
+    fn set_log(&self, path: Option<&str>, plain: bool) -> Result<()> {
+        self.tee.set_log(path, plain)
+    }
+
+    fn send_break(&self, ms: u64) -> Result<()> {
+        let p = self.port.lock().unwrap();
+        p.set_break()?;
+        thread::sleep(Duration::from_millis(ms.clamp(50, 2000)));
+        p.clear_break()?;
+        Ok(())
+    }
+
+    fn link(&self) -> Result<Box<dyn Link>> {
+        let mut w = self.port.lock().unwrap().try_clone()?;
+        Ok(Box::new(DivertLink::open(
+            &self.divert,
+            Box::new(move |b| {
+                w.write_all(b)?;
+                w.flush()
+            }),
+        )?))
     }
 
     fn set_cast(&self, path: Option<&str>, cols: u16, rows: u16) -> Result<()> {

@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Session } from "./session";
 import type { Spec, Env } from "./types";
-import { sshKey, toCr } from "./types";
+import { sshKey, toCr, parseFraming } from "./types";
+import { findError } from "./capture";
 import type { Device } from "./detect";
 import { deviceShort } from "./detect";
 import type { ExitInfo } from "./wire";
@@ -148,7 +149,8 @@ export class SessionManager {
   }
 
   // Start/stop logging the active session; returns a status line for the UI.
-  async toggleLog(): Promise<string> {
+  // `plain` writes readable text with a timestamp per line instead of raw bytes.
+  async toggleLog(plain = false): Promise<string> {
     const s = this.active;
     if (!s) return "no active session";
     if (this.logging.has(s.id)) {
@@ -162,7 +164,7 @@ export class SessionManager {
       return "logging stopped";
     }
     try {
-      const path = await invoke<string>("log_start", { id: s.id, name: s.title });
+      const path = await invoke<string>("log_start", { id: s.id, name: s.title, plain });
       this.logging.add(s.id);
       this.renderTabs();
       return `logging → ${path}`;
@@ -225,7 +227,7 @@ export class SessionManager {
   activeSnapshot(): { host: string; text: string } | null {
     const s = this.active;
     if (!s) return null;
-    const host = s.spec.kind === "ssh" ? s.spec.host : s.title;
+    const host = s.spec.kind === "ssh" || s.spec.kind === "tcp" ? s.spec.host : s.title;
     return { host, text: s.fullText() };
   }
 
@@ -338,8 +340,20 @@ export class SessionManager {
           rows,
           cols,
         });
+      } else if (spec.kind === "tcp") {
+        await invoke("tcp_connect", { id: s.id, host: spec.host, port: spec.port, telnet: spec.telnet, rows, cols });
       } else {
-        await invoke("serial_connect", { id: s.id, path: spec.path, baud: spec.baud });
+        const f = parseFraming(spec.framing ?? "8N1");
+        if (!f) throw new Error(`bad serial framing "${spec.framing}" — use e.g. 8N1`);
+        await invoke("serial_connect", {
+          id: s.id,
+          path: spec.path,
+          baud: spec.baud,
+          dataBits: f.dataBits,
+          parity: f.parity,
+          stopBits: f.stopBits,
+          flowControl: spec.flow ?? "none",
+        });
       }
     } catch (e) {
       s.term.write(`\r\n\x1b[31m${e}\x1b[0m\r\n`);
@@ -415,6 +429,30 @@ export class SessionManager {
     for (const tid of targets) {
       if (this.sessions.has(tid)) void invoke("pty_write", { id: tid, data: text });
     }
+  }
+
+  // Rolling broadcast: send one line to the group a device at a time. Each
+  // device must come back to a prompt without rejecting the line before the
+  // next one gets it, so a bad command stops at the first device instead of
+  // reaching all of them at once. Returns a summary for the status bar.
+  async rollingSend(text: string, onProgress: (msg: string) => void): Promise<string> {
+    const ids = [...this.sessions.keys()].filter((id) => this.group.has(id));
+    if (ids.length === 0) return "rolling send: no tabs in the broadcast group";
+    for (let i = 0; i < ids.length; i++) {
+      const s = this.sessions.get(ids[i]);
+      if (!s) continue;
+      const where = `${s.title} (${i + 1}/${ids.length})`;
+      if (s.closed) return `rolling send stopped: ${where} is closed — ${i} done, ${ids.length - i} not sent`;
+      onProgress(`rolling send → ${where}…`);
+      const out = await s.capture(text);
+      const rest = ids.length - i - 1;
+      if (out === null) {
+        return `rolling send stopped: no prompt back from ${where} — ${rest} not sent`;
+      }
+      const err = findError(s.device, out);
+      if (err) return `rolling send stopped at ${where}: ${err} — ${rest} not sent`;
+    }
+    return `rolling send: ${ids.length} device${ids.length === 1 ? "" : "s"} accepted the line`;
   }
 
   // Start logging the active session if it isn't already (for auto-log on open).

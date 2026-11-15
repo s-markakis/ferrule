@@ -21,7 +21,7 @@ export const MAX_RECONNECT = 5;
 const STABLE_MS = 120_000;
 
 export interface ReconnectInput {
-  kind: "local" | "ssh" | "serial";
+  kind: "local" | "ssh" | "serial" | "tcp";
   exit: ExitInfo;
   attempts: number; // consecutive failed tries so far
   established: boolean; // a device/shell prompt was seen on this connection

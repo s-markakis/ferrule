@@ -1356,3 +1356,24 @@ body {
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* Tab is shared with the agent (control socket). */
+.tab-agent {
+  color: var(--danger);
+  font-size: 10px;
+  line-height: 1;
+}
+
+/* Secret prompt (ask.ts). */
+.ask-input {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 6px 8px;
+  font: inherit;
+}
+.ask-input:focus {
+  outline: none;
+  border-color: var(--line2);
+}

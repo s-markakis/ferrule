@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { askSecret } from "./ask";
 
 // Browse the session logs and asciinema casts ferrule has captured, without
 // leaving the app — list, view a log's tail, reveal in Finder, and copy the
@@ -11,6 +12,19 @@ interface EvidenceFile {
 }
 
 type Kind = "logs" | "casts";
+
+// Sealed evidence (name ends .qsafe) is encrypted to the vault key; reading it
+// back needs the vault passphrase, which is asked for per read and not kept.
+export const isSealed = (name: string) => name.endsWith(".qsafe");
+
+export async function sealedPassphrase(names: string[]): Promise<string | null | undefined> {
+  if (!names.some(isSealed)) return undefined; // nothing sealed: no prompt
+  return askSecret("Sealed evidence", "Enter the vault passphrase to decrypt it for viewing.");
+}
+
+export async function readEvidence(kind: string, name: string, passphrase?: string | null): Promise<string> {
+  return invoke<string>("evidence_read", { kind, name, passphrase: passphrase ?? null });
+}
 let kind: Kind = "logs";
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -47,7 +61,7 @@ async function list() {
 
     const name = document.createElement("span");
     name.className = "snip-name";
-    name.textContent = f.name;
+    name.textContent = (isSealed(f.name) ? "🔒 " : "") + f.name;
     const tag = document.createElement("span");
     tag.className = "snip-tag";
     tag.textContent = `${human(f.size)} · ${new Date(f.mtime * 1000).toLocaleString()}`;
@@ -74,6 +88,12 @@ async function list() {
 }
 
 async function openFile(f: EvidenceFile) {
+  if (kind === "casts" && isSealed(f.name)) {
+    $("evView").textContent =
+      `sealed cast — decrypt it first:\n\n  qsafe decrypt --key-file <vault_key.bin> "${f.path}" out.cast`;
+    status(`sealed: ${f.name}`);
+    return;
+  }
   if (kind === "casts") {
     const cmd = `asciinema play ${f.path}`;
     try {
@@ -86,7 +106,9 @@ async function openFile(f: EvidenceFile) {
     return;
   }
   try {
-    $("evView").textContent = await invoke<string>("evidence_read", { kind, name: f.name });
+    const pass = await sealedPassphrase([f.name]);
+    if (pass === null) return; // prompt dismissed
+    $("evView").textContent = await readEvidence(kind, f.name, pass);
     status(`viewing ${f.name}`);
   } catch (e) {
     status(`read failed: ${e}`);

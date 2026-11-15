@@ -6,10 +6,7 @@
 //! short read timeout keeps the thread responsive to the stop flag so a
 //! replaced session doesn't leave a thread blocked on a vanished device.
 
-use crate::transport::{
-    emit_closed, emit_data, new_cast_sink, new_log_sink, new_ring_sink, open_cast, open_log,
-    push_ring, ring_snapshot, write_cast, write_log, CastSink, LogSink, RingSink, Transport,
-};
+use crate::transport::{spawn_out, Exit, Flow, Tee, Transport};
 use anyhow::Result;
 use serialport::{DataBits, FlowControl, Parity, SerialPort, StopBits};
 use std::io::{self, Read, Write};
@@ -21,9 +18,8 @@ use std::time::Duration;
 pub struct SerialSession {
     port: Mutex<Box<dyn SerialPort>>,
     stop: Arc<AtomicBool>,
-    log: LogSink,
-    cast: CastSink,
-    ring: RingSink,
+    tee: Tee,
+    flow: Arc<Flow>,
 }
 
 impl SerialSession {
@@ -71,12 +67,10 @@ impl SerialSession {
         let mut reader = port.try_clone()?;
         let stop = Arc::new(AtomicBool::new(false));
         let stop_reader = stop.clone();
-        let log = new_log_sink();
-        let log_reader = log.clone();
-        let cast = new_cast_sink();
-        let cast_reader = cast.clone();
-        let ring = new_ring_sink();
-        let ring_reader = ring.clone();
+        let tee = Tee::new();
+        let tee_reader = tee.clone();
+        let flow = Arc::new(Flow::default());
+        let out = spawn_out(app, id, flow.clone());
 
         thread::spawn(move || {
             let mut buf = [0u8; 4096];
@@ -84,17 +78,14 @@ impl SerialSession {
                 match reader.read(&mut buf) {
                     Ok(0) => {}
                     Ok(n) => {
-                        let chunk = &buf[..n];
-                        emit_data(&app, &id, chunk.to_vec());
-                        write_log(&log_reader, chunk);
-                        write_cast(&cast_reader, chunk);
-                        push_ring(&ring_reader, chunk);
+                        out.data(&buf[..n]);
+                        tee_reader.feed(&buf[..n]);
                     }
                     // No byte within the timeout window — normal for an idle line.
                     Err(e) if e.kind() == io::ErrorKind::TimedOut => {}
                     Err(_) => {
                         // Device unplugged or hard error.
-                        emit_closed(&app, &id);
+                        out.closed(Exit::default());
                         break;
                     }
                 }
@@ -104,9 +95,8 @@ impl SerialSession {
         Ok(Self {
             port: Mutex::new(port),
             stop,
-            log,
-            cast,
-            ring,
+            tee,
+            flow,
         })
     }
 }
@@ -125,15 +115,19 @@ impl Transport for SerialSession {
     }
 
     fn set_log(&self, path: Option<&str>) -> Result<()> {
-        open_log(&self.log, path)
+        self.tee.set_log(path)
     }
 
     fn set_cast(&self, path: Option<&str>, cols: u16, rows: u16) -> Result<()> {
-        open_cast(&self.cast, path, cols, rows)
+        self.tee.set_cast(path, cols, rows)
     }
 
     fn recent(&self) -> Vec<u8> {
-        ring_snapshot(&self.ring)
+        self.tee.recent()
+    }
+
+    fn ack(&self, n: usize) {
+        self.flow.ack(n);
     }
 }
 

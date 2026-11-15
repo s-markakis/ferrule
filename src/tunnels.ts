@@ -9,9 +9,11 @@ interface TunnelInfo {
   kind: string;
   spec: string;
   target: string;
+  shared: boolean; // rides the tab's own connection (ends when the tab closes)
 }
 
 interface SshTarget {
+  via: string; // the tab id whose connection the tunnel rides
   host: string;
   user?: string;
   port?: number;
@@ -49,7 +51,7 @@ async function refresh() {
     name.textContent = `${flag(t.kind)} ${t.spec}`;
     const tag = document.createElement("span");
     tag.className = "snip-tag";
-    tag.textContent = `${t.kind} · ${t.target}`;
+    tag.textContent = `${t.kind} · ${t.target}${t.shared ? " · on tab" : ""}`;
     name.appendChild(tag);
     const del = document.createElement("button");
     del.className = "snip-del";
@@ -103,6 +105,7 @@ async function add() {
         port: ssh.port ?? null,
         legacy: ssh.legacy,
         jump: ssh.jump ?? null,
+        via: ssh.via,
       },
     });
     status(`opened ${flag(kind)} ${bind}`);

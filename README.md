@@ -87,11 +87,20 @@ release.
 npm test            # vitest only
 ```
 
-Rust (`cargo test`) covers the pure backend logic: SFTP `ls -l` parsing,
-filename sanitisation, and the sessions/snippets TOML round-trips. The
-frontend (`vitest`) covers the pure modules: prompt detection, keyword
-highlighting, and the type/target/newline helpers. DOM/Tauri/xterm-bound code
-(manager, session, transports) is exercised by running the app, not unit-tested.
+Rust (`cargo test`) covers the backend logic that has no window in it: the ssh
+argv builder (validation, `--`, multiplexing options), the auto-login prompt
+matcher, the agent control dispatch (off / shared / read-only / prod-confirm /
+audit), tunnel specs, SFTP quoting and `ls -l` parsing, vault parsing, the
+copilot loopback check, base64, and the sessions/snippets TOML round-trips. One
+test drives the real `qsafe` binary (vault save/unlock, evidence seal/unseal)
+and skips itself where qsafe isn't installed. The frontend (`vitest`) covers the
+pure modules: prompt detection, keyword highlighting, the wire decoding and
+auto-reconnect policy, and the type/target/newline helpers. DOM/Tauri/xterm-bound
+code (manager, session, transports) is exercised by running the app.
+
+CI additionally runs `cargo fmt --check` and `cargo clippy -D warnings`; a
+weekly `audit` workflow runs `npm audit`, `cargo audit`, and a Windows clippy
+pass so the Windows `cfg` branches get compiled.
 
 ### exFAT note
 
@@ -189,10 +198,30 @@ would break every legacy connect. A DSA-only host needs an older `ssh` binary.
 
 The `sftp` button opens a file browser for the active SSH tab: navigate the
 remote tree, download a file to a local directory, or upload a local file to the
-current remote directory. It shells out to the system `sftp` in batch mode with
-`BatchMode=yes` — so it uses **key/agent auth** and fails fast on a
-password-only host rather than hanging. Unknown host keys are TOFU-added
-(`accept-new`); a *changed* key is still refused.
+current remote directory. It shells out to the system `sftp` in batch mode.
+
+**It rides the tab's connection.** Each SSH tab's `ssh` is a ControlMaster with
+its own control socket (a private `/tmp/ferrule-<uid>/` directory — Unix socket
+paths are too short for the app config dir). SFTP and tunnels opened from that
+tab multiplex over it, so nothing authenticates twice: password-only hosts and
+jump-host sessions work. If the tab has no live socket (Windows has no
+ControlMaster; or the tab is closed) SFTP falls back to its own connection with
+`BatchMode=yes` — key/agent auth, failing fast rather than hanging on a prompt.
+Unknown host keys are TOFU-added (`accept-new`); a *changed* key is still
+refused.
+
+A **tunnel** opened from a tab is added to that tab's connection (`ssh -O
+forward`) and removed with `-O cancel`; it ends when the tab does. Without a
+live socket it is a standalone headless `ssh -N` (key/agent auth only).
+
+## How targets reach OpenSSH
+
+Host, user and jump strings come from the connect bar, `sessions.toml` and the
+restored workspace — files that can be imported or hand-edited. `sshargs.rs` is
+the one place they become argv for ssh, sftp and tunnels: hosts are
+allowlisted, nothing may begin with `-` or carry whitespace, and the destination
+always follows `--`, so a host such as `-oProxyCommand=…` is rejected instead of
+being parsed as an option.
 
 ## netssh / golem bridge
 
@@ -234,10 +263,21 @@ tools: `list_sessions`, `read_session` (recent output, ANSI stripped by default)
 claude mcp add ferrule -- python3 /Volumes/PandorasBox/code/tools/ferrule/mcp/ferrule_mcp.py
 ```
 
-ferrule must be running (it creates the socket on launch). Claude Code can then
-list your open sessions, read a terminal, and type commands into it — a shared
-terminal between you and the assistant. Authorized use only: this drives live
-device sessions.
+ferrule must be running (it creates the socket on launch). **Agent access is off
+at every launch** — until you turn it on, the socket answers only `ping`.
+
+- ⌘K → **Agent access** cycles *off → read-only → read + send → off*. The
+  setting is deliberately not persisted.
+- ⌘K → **Agent: share / unshare active tab**. Only shared tabs (marked ⇄) are
+  listed or readable; an unshared tab looks the same as a nonexistent one.
+- Sending needs *read + send*, and a send to a tab tagged **prod** pops a
+  confirmation showing exactly what would be typed; no answer in 60s declines.
+- Every send attempt — sent, refused or declined — is appended to
+  `logs/agent-audit.jsonl` in the app config dir.
+
+What the agent reads is device output, i.e. untrusted text that can try to
+steer it; the scoping above is what limits the damage. Authorized use only: this
+drives live device sessions.
 
 ### macOS serial gotcha
 
@@ -254,10 +294,25 @@ public key.
   the store into memory. **Adding a credential re-encrypts with the public key
   alone — no passphrase re-prompt.**
 - Passwords are keyed by SSH target (`user@host:port`). On connect, a matching
-  entry is injected at ssh's password prompt through the PTY — it never touches
+  entry is typed at ssh's password prompt through the PTY — it never touches
   disk, argv, env, or a `pty://data` event, and ssh's prompt has echo off so it
   never appears on screen. The frontend can *set* a password but can never read
   one back.
+- **Auto-login is narrow on purpose** (`pty.rs`, `AutoLogin`). It answers only a
+  password prompt that is the *end* of the output; it fires once; and it disarms
+  for good when ssh reports the login succeeded (a `LocalCommand` marker) or
+  after two minutes. So a later `sudo`, a Cisco `enable`, or a file containing
+  the word never receives the password. Through a jump host only OpenSSH's own
+  `user@<host>'s password:` prompt for the *target* counts — a bare `Password:`
+  could be the bastion. Consequences: with a jump host, a target that prompts
+  via keyboard-interactive (`Password:`) or is reached by an ssh_config alias is
+  not auto-filled — type it; and a session with a stored password overrides any
+  `LocalCommand` of your own for that host.
+- A stored password that is rejected is never retried, and auto-reconnect will
+  not re-spawn that tab — replaying a bad password is how accounts get locked.
+- The vault fails closed: if it decrypts to something that isn't a credential
+  map it refuses to unlock rather than load "empty" (and overwrite itself on
+  the next save). Saves go to a temp file and are renamed into place.
 - Passphrase and plaintext never hit disk: qsafe reads the passphrase from
   `/dev/stdin` and reads/writes plaintext over `-`.
 - In-memory secrets are held as `Zeroizing` (the `zeroize` crate) — wiped from
@@ -270,8 +325,21 @@ penetration testing of devices you own or have written permission to access.
 
 - Credentials live in the qsafe vault, held only in memory while unlocked; the
   session tree (TOML) stores host/user/port but **never** secrets.
-- Session logs may capture sensitive output — they are gitignored and belong
-  outside synced/world-readable locations.
+- The app config dir is owner-only (0700); logs, casts, snapshots and saved
+  blobs are created 0600. They can still hold sensitive output (a `show run`
+  has PSKs in it), so: ⌘K → **Evidence: toggle sealing**. When on, a finished
+  log / cast / config snapshot is encrypted to the vault's public key (no
+  passphrase needed to write) and the plaintext removed; the in-app viewer asks
+  for the vault passphrase to read one back, decrypting in memory only. Off by
+  default; needs the vault to exist. A log is plaintext *while it is being
+  written* — sealing happens when logging stops or the tab closes.
+- Agent access (the control socket) is off at every launch — see above.
+- The copilot sends terminal context over plain HTTP, so it refuses an endpoint
+  that isn't on this machine unless `GOLEM_ALLOW_REMOTE=1` is set.
+- Auto-reconnect retries a dropped link at most 5 times, never after a clean
+  logout, and the count only resets after a connection that really came up.
+- The webview runs under a Content-Security-Policy (`tauri.conf.json`): no
+  remote scripts, no inline script.
 - The paste-guard holds any multi-line paste for confirmation before it reaches
   a session — the worst case being a config block fanned out to a broadcast
   group of live routers. On by default; single-line pastes always pass through.

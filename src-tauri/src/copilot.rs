@@ -45,8 +45,41 @@ fn task(mode: &str) -> &'static str {
     }
 }
 
-#[tauri::command]
-pub fn copilot_ask(mode: String, device: String, context: String, question: String) -> Result<String, String> {
+/// Whether `url` points at this machine. The request carries terminal output
+/// (which can include configs and credentials) in cleartext, so anything else
+/// needs an explicit opt-in.
+fn is_loopback(url: &str) -> bool {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let hostport = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = if let Some(v6) = hostport.strip_prefix('[') {
+        v6.split(']').next().unwrap_or("")
+    } else {
+        hostport.rsplit_once(':').map_or(hostport, |(h, _)| h)
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+fn check_endpoint(url: &str, allow_remote: bool) -> Result<()> {
+    if is_loopback(url) || allow_remote {
+        return Ok(());
+    }
+    bail!(
+        "copilot endpoint {url} is not on this machine. Terminal context would leave the box; \
+         set GOLEM_ALLOW_REMOTE=1 to allow it."
+    )
+}
+
+#[tauri::command(async)]
+pub fn copilot_ask(
+    mode: String,
+    device: String,
+    context: String,
+    question: String,
+) -> Result<String, String> {
     ask(&mode, &device, &context, &question).map_err(|e| e.to_string())
 }
 
@@ -55,10 +88,22 @@ fn ask(mode: &str, device: &str, context: &str, question: &str) -> Result<String
         "{}\n\n[task] {}\n\n[terminal context]\n{}\n\n[request]\n{}",
         device_hint(device),
         task(mode),
-        if context.trim().is_empty() { "(none)" } else { context },
-        if question.trim().is_empty() { "(none)" } else { question },
+        if context.trim().is_empty() {
+            "(none)"
+        } else {
+            context
+        },
+        if question.trim().is_empty() {
+            "(none)"
+        } else {
+            question
+        },
     );
     let url = format!("{}/chat/completions", base_url().trim_end_matches('/'));
+    check_endpoint(
+        &url,
+        std::env::var("GOLEM_ALLOW_REMOTE").is_ok_and(|v| v == "1"),
+    )?;
     let agent = ureq::builder().timeout(Duration::from_secs(180)).build();
 
     let resp: Value = agent
@@ -95,4 +140,39 @@ fn ask(mode: &str, device: &str, context: &str, question: &str) -> Result<String
         bail!("empty response from the local model");
     }
     Ok(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loopback_detection() {
+        for u in [
+            "http://127.0.0.1:11434/v1",
+            "http://localhost:11434/v1/chat/completions",
+            "http://[::1]:8080/v1",
+            "http://LOCALHOST/v1",
+            "http://127.0.0.2/v1",
+        ] {
+            assert!(is_loopback(u), "{u}");
+        }
+        for u in [
+            "http://10.0.0.5:11434/v1",
+            "http://example.com/v1",
+            "http://localhost.evil.example/v1",
+            "http://127.0.0.1@evil.example/v1",
+            "http://evil.example/127.0.0.1",
+            "",
+        ] {
+            assert!(!is_loopback(u), "{u}");
+        }
+    }
+
+    #[test]
+    fn remote_endpoint_needs_opt_in() {
+        assert!(check_endpoint("http://10.0.0.5/v1", false).is_err());
+        assert!(check_endpoint("http://10.0.0.5/v1", true).is_ok());
+        assert!(check_endpoint("http://127.0.0.1:11434/v1", false).is_ok());
+    }
 }

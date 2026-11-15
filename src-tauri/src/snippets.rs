@@ -48,8 +48,16 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ferrule-snip-{}", std::process::id()));
         let path = dir.join("snippets.toml");
         let items = vec![
-            Snippet { name: "save".into(), device: Some("cisco".into()), body: "wr mem\n".into() },
-            Snippet { name: "ver".into(), device: None, body: "show version".into() },
+            Snippet {
+                name: "save".into(),
+                device: Some("cisco".into()),
+                body: "wr mem\n".into(),
+            },
+            Snippet {
+                name: "ver".into(),
+                device: None,
+                body: "show version".into(),
+            },
         ];
         save(&path, &items).unwrap();
         let back = load(&path).unwrap();

@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { diffStats } from "./diff";
+import { isSealed, readEvidence, sealedPassphrase } from "./evidence";
 
 // Config snapshots + diff. Snapshot captures the active tab's scrollback (run
 // `show run` / `/export` first, or via a macro), saves it under the 0700
@@ -60,7 +61,7 @@ async function list() {
 
     const name = document.createElement("span");
     name.className = "snip-name";
-    name.textContent = f.name;
+    name.textContent = (isSealed(f.name) ? "🔒 " : "") + f.name;
     if (tagBase) {
       const tg = document.createElement("span");
       tg.className = "snip-tag";
@@ -104,9 +105,12 @@ function pick(name: string) {
 async function renderDiff() {
   if (!baseName || !compareName) return;
   try {
+    // One passphrase prompt covers both sides when either is sealed.
+    const pass = await sealedPassphrase([baseName, compareName]);
+    if (pass === null) return;
     const [a, b] = await Promise.all([
-      invoke<string>("evidence_read", { kind: "configs", name: baseName }),
-      invoke<string>("evidence_read", { kind: "configs", name: compareName }),
+      readEvidence("configs", baseName, pass),
+      readEvidence("configs", compareName, pass),
     ]);
     const { lines, added, removed } = diffStats(a, b);
     const view = $("cfgDiff");

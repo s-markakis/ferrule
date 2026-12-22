@@ -28,6 +28,9 @@ use std::sync::{Arc, Mutex};
 
 pub type Sessions = Arc<Mutex<HashMap<String, Arc<dyn Transport>>>>;
 
+/// Asks the operator to approve a prod send: `(id, label, data) -> approved`.
+pub type Confirm = Arc<dyn Fn(&str, &str, &str) -> bool + Send + Sync>;
+
 /// What the control surface knows about a tab.
 #[derive(Clone, Default)]
 pub struct Tab {
@@ -157,20 +160,14 @@ pub fn dispatch(
 // without a new dependency, so the Claude Code bridge is Unix-only for now;
 // the rest of the app runs fine without it.
 #[cfg(not(unix))]
-pub fn start(
-    _path: PathBuf,
-    _sessions: Sessions,
-    _agent: Arc<Agent>,
-    _confirm: Arc<dyn Fn(&str, &str, &str) -> bool + Send + Sync>,
-) {
-}
+pub fn start(_path: PathBuf, _sessions: Sessions, _agent: Arc<Agent>, _confirm: Confirm) {}
 
 #[cfg(unix)]
 pub use unix_impl::start;
 
 #[cfg(unix)]
 mod unix_impl {
-    use super::{dispatch, Agent, Sessions};
+    use super::{dispatch, Agent, Confirm, Sessions};
     use serde_json::{json, Value};
     use std::io::{Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
@@ -178,8 +175,6 @@ mod unix_impl {
     use std::sync::Arc;
     use std::thread;
     use std::time::Duration;
-
-    type Confirm = Arc<dyn Fn(&str, &str, &str) -> bool + Send + Sync>;
 
     // A request is one short JSON line; anything slower or larger is not a
     // well-behaved client.

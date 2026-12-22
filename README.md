@@ -586,4 +586,10 @@ in the environment (`APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`,
 `stapler`. An unsigned build is fine for your own machine; anything you hand to
 someone else should go through this.
 
+---
+
+## License
+
+[MIT](LICENSE)
+
 [`netssh`]: https://github.com/SP1R4

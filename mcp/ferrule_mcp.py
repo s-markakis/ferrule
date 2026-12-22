@@ -8,7 +8,7 @@ read their recent output, and type into them.
 
 Register it with Claude Code:
 
-    claude mcp add ferrule -- python3 /Volumes/PandorasBox/code/tools/ferrule/mcp/ferrule_mcp.py
+    claude mcp add ferrule -- python3 /path/to/ferrule/mcp/ferrule_mcp.py
 
 ferrule must be running (it creates the socket on launch), and agent access is
 OFF until the operator turns it on in the window (⌘K → "Agent access"). Even

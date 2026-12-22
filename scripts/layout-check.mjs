@@ -8,70 +8,12 @@
 // because a headless window itself can't go below ~500px.
 import { createServer } from "vite";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { browser, stubTauri } from "./ui-stub.mjs";
 
 const SIZES = [[480, 320], [640, 480], [820, 600], [1000, 680], [1440, 900], [2560, 1400]];
-const BROWSERS = [
-  process.env.CHROME,
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-  "/Applications/Chromium.app/Contents/MacOS/Chromium",
-  "/usr/bin/google-chrome",
-  "/usr/bin/chromium",
-];
-const browser = BROWSERS.find((b) => b && existsSync(b));
-if (!browser) {
-  console.error("layout-check: no Chromium-family browser found; set $CHROME");
-  process.exit(2);
-}
-
-// Runs before the app: enough of the Tauri bridge for the UI to boot.
-function stubTauri() {
-  const saved = [
-    { name: "core-rtr-01", folder: "Hotel/Core", kind: "ssh", host: "10.0.0.1", user: "admin", env: "prod", autolog: true },
-    { name: "dist-sw-01", folder: "Hotel/Core", kind: "ssh", host: "10.0.0.2", user: "admin", env: "prod" },
-    { name: "chr-lab", folder: "Lab", kind: "ssh", host: "192.168.88.1", user: "admin", env: "lab" },
-    { name: "console", folder: "Lab", kind: "serial", path: "/dev/cu.usbserial-110", baud: 9600 },
-    { name: "old-pdu", kind: "tcp", host: "10.0.9.4", port: 23, telnet: true },
-  ];
-  const tab = (host, env) => ({ spec: { kind: "ssh", host, user: "admin", legacy: false }, title: host, env });
-  const answers = {
-    sessions_load: saved,
-    blob_load: (a) =>
-      a.key === "workspace"
-        ? JSON.stringify({ tabs: [tab("core-rtr-01", "prod"), tab("dist-sw-01", "prod"), tab("chr-lab", "lab")], activeIndex: 0, split: false, secondaryIndex: null })
-        : "",
-    vault_status: { exists: true, unlocked: false, count: 0 },
-    list_serial_ports: ["/dev/cu.usbserial-110"],
-    agent_state: { enabled: false, send: false },
-  };
-  let n = 0;
-  const cbs = {};
-  const handlers = {};
-  window.__TAURI_INTERNALS__ = {
-    metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
-    transformCallback: (cb) => ((cbs[++n] = cb), n),
-    invoke: async (cmd, args) => {
-      if (cmd === "plugin:event|listen") return (handlers[args.event] = args.handler), ++n;
-      if (cmd === "ssh_connect") opened.add(args.id);
-      const a = answers[cmd];
-      if (a !== undefined) return typeof a === "function" ? a(args) : a;
-      return /list|sessions|load/.test(cmd) ? [] : null;
-    },
-  };
-  window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-  // Send output to every session the app has opened.
-  const opened = new Set();
-  window.__close = () => {
-    for (const id of opened) cbs[handlers["pty://exit"]]({ event: "pty://exit", id: 0, payload: { id, code: 0 } });
-  };
-  window.__fill = (b64) => {
-    for (const id of opened) cbs[handlers["pty://data"]]({ event: "pty://data", id: 0, payload: { id, b64 } });
-  };
-}
-
 // Runs in the outer page, once per iframe.
 async function harness(sizes) {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));

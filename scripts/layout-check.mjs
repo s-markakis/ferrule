@@ -80,9 +80,12 @@ async function harness(sizes) {
     const key = (code) => doc.dispatchEvent(new win.KeyboardEvent("keydown", { code, metaKey: true, bubbles: true }));
     key("KeyF");
     doc.getElementById("cast")?.click();
+    doc.getElementById("chgBar").classList.remove("hidden");
+    doc.getElementById("chgText").textContent = "Protected change: undone in 4:59 unless you keep it";
     await wait(200);
     check("search+broadcast", doc.getElementById("app"));
     fits("search+broadcast");
+    doc.getElementById("chgBar").classList.add("hidden");
     doc.getElementById("cast")?.click();
     doc.getElementById("searchClose").click();
 

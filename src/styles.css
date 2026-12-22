@@ -1146,3 +1146,167 @@ button.tool.active {
 
 /* Focused only to hold the keyboard while the dialog is open. */
 .modal > :focus { outline: none; }
+
+/* --- backups and drift --- */
+.bak-note {
+  padding: 8px 12px;
+  font-size: 12px;
+  color: var(--accent-text);
+}
+.bak-row {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.bak-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+.bak-name {
+  font-weight: 600;
+}
+.bak-host,
+.bak-when,
+.bak-ctx {
+  color: var(--muted);
+}
+.bak-host,
+.bak-when {
+  font-size: 12px;
+}
+.bak-when {
+  margin: 2px 0 8px;
+  overflow-wrap: anywhere;
+}
+.bak-badge {
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--accent-text);
+}
+.bak-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#sbDrift,
+#sbUpdate {
+  height: auto;
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: inherit;
+  color: var(--accent-text);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* ---- changes, rollout, tables ---- */
+
+.chgbar {
+  background: var(--wash);
+}
+.chgbar.soon {
+  box-shadow: inset 3px 0 var(--accent);
+}
+#chgText {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chg-list {
+  overflow: auto;
+  min-height: 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.chg-list > div {
+  padding: 6px 10px;
+  border-left: 3px solid var(--line2);
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+.chg-list > .chg-bad {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.roll-row {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.roll-row span {
+  grid-column: 2;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.roll-row[data-step="undone"] span,
+.roll-row[data-step="undo pending"] span,
+.roll-row[data-step="refused"] span,
+.roll-row[data-step="NOT undone"] span {
+  color: var(--accent-text);
+}
+.roll-row[data-step="NOT undone"] {
+  box-shadow: inset 3px 0 var(--accent);
+}
+#rollLines {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+}
+.roll-opts {
+  flex-wrap: wrap;
+  align-items: center;
+}
+.roll-opts input[inputmode] {
+  width: 44px;
+}
+#tblFilter,
+#evStatus {
+  flex: 1;
+}
+.tbl-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#tblTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#tblTable th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  text-align: left;
+  padding: 0;
+}
+#tblTable th button {
+  width: 100%;
+  border: 0;
+  background: none;
+  text-align: left;
+  font-weight: 600;
+}
+#tblTable td {
+  padding: 4px 12px;
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+}
+#tblTable td.bad {
+  color: var(--accent-text);
+}
+#tblTable td.off {
+  color: var(--muted);
+}

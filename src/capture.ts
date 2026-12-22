@@ -13,6 +13,10 @@ export function captureCommands(device: Device): { pre?: string; cmd: string } |
       return { error: "leave config mode first (end) — a capture runs show commands" };
     case "mikrotik":
       return { cmd: "/export" };
+    case "junos":
+      return { cmd: "show configuration | display set | no-more" };
+    case "junos-config":
+      return { cmd: "run show configuration | display set | no-more" };
     default:
       return { error: "device not recognised — snapshot the scrollback manually instead" };
   }
@@ -46,10 +50,12 @@ const VOLATILE = [
   /^# (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\/\d+\/\d+ .* by RouterOS/i,
 ];
 
+export const isVolatile = (line: string) => VOLATILE.some((re) => re.test(line.trim()));
+
 export function stripVolatile(text: string): string {
   return text
     .split("\n")
-    .filter((l) => !VOLATILE.some((re) => re.test(l.trim())))
+    .filter((l) => !isVolatile(l))
     .join("\n");
 }
 
@@ -74,9 +80,11 @@ const ERRORS: Partial<Record<Device, RegExp[]>> = {
     /^.*expected (end of command|command name).*$/im,
     /^.*(failure|invalid value|no such item|input does not match).*$/im,
   ],
+  junos: [/^\s*(syntax error|unknown command|error:|missing argument|invalid ).*$/im],
   linux: [/^.*(command not found|No such file or directory|Permission denied).*$/im],
 };
 ERRORS["cisco-config"] = ERRORS.cisco;
+ERRORS["junos-config"] = ERRORS.junos;
 
 export function findError(device: Device, output: string): string | null {
   for (const re of ERRORS[device] ?? []) {

@@ -107,6 +107,7 @@ pub fn finish(path: &Path) -> Result<PathBuf> {
         let hash = sha256_file(&stored)?;
         let mut m = create_private(&dir.join(MANIFEST), true)?;
         writeln!(m, "{hash}  {}", name.to_string_lossy())?;
+        crate::chain::append(&stored, &hash)?;
     }
     Ok(stored)
 }
@@ -192,14 +193,15 @@ mod tests {
 
     #[test]
     fn finish_records_a_verifiable_hash() {
-        let dir = std::env::temp_dir().join(format!("ferrule-fin-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let root = std::env::temp_dir().join(format!("ferrule-fin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("logs");
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("sw1.log");
         std::fs::write(&f, b"abc").unwrap();
         let stored = finish(&f).unwrap();
         let manifest = std::fs::read_to_string(dir.join(MANIFEST)).unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&root);
         assert_eq!(stored, f, "not sealed, so stored in place");
         // SHA-256("abc"), in `shasum -c` format
         assert_eq!(

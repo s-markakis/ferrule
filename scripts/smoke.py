@@ -3,7 +3,8 @@
 
 Unit tests can't see a broken CSP, a renamed IPC payload, or a webview that
 never renders. This does, without a human: the app runs against a throwaway
-home directory with a stand-in "shell" and a fake telnet server, both of which
+home directory with a stand-in "shell", a fake telnet server and a virtual serial
+cable, all of which
 ask the terminal a question (Device Attributes). An answer can only come back
 if bytes went backend -> webview -> xterm.js -> backend -> transport.
 
@@ -69,6 +70,17 @@ def telnet_server(listener, got):
     got.append(buf)
 
 
+def serial_device(fd, got):
+    """The far end of a console cable: print a prompt and ask the terminal."""
+    buf, end = b"", time.time() + 100
+    while time.time() < end and DA_REPLY not in buf:
+        # Repeated: the port may not be open yet, and nobody buffers a console.
+        os.write(fd, b"\r\nswitch>" + DA_QUERY)
+        if select.select([fd], [], [], 1)[0]:
+            buf += os.read(fd, 4096)
+    got.append(buf)
+
+
 def ask(sock_path, obj):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(5)
@@ -101,7 +113,19 @@ def main(binary):
     got = []
     threading.Thread(target=telnet_server, args=(listener, got), daemon=True).start()
 
-    # Restore a workspace with a local shell and a telnet tab, so both
+    # A pty pair is the cable. macOS refuses to set a speed on one, so 0 (leave
+    # it alone) there; real speeds and Break need a real adapter.
+    serial_got = []
+    if os.name == "posix":
+        import pty
+        import tty
+
+        far, near = pty.openpty()
+        tty.setraw(near)
+        serial_path = os.ttyname(near)
+        threading.Thread(target=serial_device, args=(far, serial_got), daemon=True).start()
+
+    # Restore a workspace with a local shell, a telnet and a serial tab, so all
     # transports come up without anyone clicking.
     with open(os.path.join(cfg, "workspace.json"), "w") as f:
         json.dump(
@@ -111,6 +135,11 @@ def main(binary):
                     {
                         "spec": {"kind": "tcp", "host": "127.0.0.1", "port": port, "telnet": True},
                         "title": "telnet",
+                        "env": "",
+                    },
+                    {
+                        "spec": {"kind": "serial", "path": serial_path, "baud": 0 if sys.platform == "darwin" else 9600},
+                        "title": "serial",
                         "env": "",
                     },
                 ],
@@ -154,7 +183,7 @@ def main(binary):
     try:
         deadline = time.time() + 120
         while time.time() < deadline and app.poll() is None:
-            if os.path.exists(os.path.join(out, "flood")) and got:
+            if os.path.exists(os.path.join(out, "flood")) and got and serial_got:
                 break
             time.sleep(0.5)
 
@@ -170,6 +199,9 @@ def main(binary):
         tel = got[0] if got else b""
         check("telnet: window size negotiated", bytes([IAC, WILL, NAWS]) in tel and bytes([IAC, SB, NAWS]) in tel, repr(tel))
         check("telnet: terminal answered over the socket", DA_REPLY in tel, repr(tel))
+
+        ser = serial_got[0] if serial_got else b""
+        check("serial: terminal answered over the cable", DA_REPLY in ser, repr(ser))
 
         try:
             ping = ask(sock, {"op": "ping"})

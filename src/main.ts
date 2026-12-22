@@ -24,6 +24,11 @@ import { initTriggers, openTriggers, runLine } from "./triggers";
 import { initEvidence, openEvidence } from "./evidence";
 import { initTunnels, openTunnels } from "./tunnels";
 import { initConfigs, openConfigs } from "./configs";
+import { initBackups, openBackups } from "./backup";
+import { changeSessionClosed, initChange, renderChange, startChange } from "./change";
+import { initRollout, openRollout } from "./rolloutui";
+import { initTables, openTables } from "./tableview";
+import { checkForUpdate, checksAtLaunch, toggleLaunchCheck } from "./update";
 import type { Env } from "./types";
 import { initBridge, openBridge } from "./bridge";
 import { initCopilot, openCopilot } from "./copilot";
@@ -74,7 +79,7 @@ function requestPaste(req: PasteRequest) {
   const dev = req.device !== "unknown" ? ` · ${deviceLabel(req.device)}` : "";
   pasteInfoEl.textContent = `${req.lineCount} lines → ${tgt}${dev}`;
   pasteInfoEl.className =
-    "modal-info" + (req.targetCount > 1 || req.device === "cisco-config" ? " danger" : "");
+    "modal-info" + (req.targetCount > 1 || req.device.endsWith("-config") ? " danger" : "");
   const lines = req.text.split("\n");
   pastePreviewEl.textContent =
     lines.slice(0, 14).join("\n") +
@@ -100,7 +105,7 @@ function updateBanner(s: Session | null) {
   const banner = document.getElementById("banner")!;
   if (s && !s.closed && isNetworkDevice(s.device)) {
     banner.textContent = `Live device: ${deviceLabel(s.device)}`;
-    banner.className = "banner show" + (s.device === "cisco-config" ? " danger" : "");
+    banner.className = "banner show" + (s.device.endsWith("-config") ? " danger" : "");
   } else {
     banner.className = "banner";
     banner.textContent = "";
@@ -117,10 +122,18 @@ const mgr = new SessionManager(
     document.getElementById("rec")?.classList.toggle("active", !!s && mgr.isRecording(s.id));
     updateBanner(s);
     updateInfo();
+    renderChange();
     void getCurrentWindow().setTitle(s ? `ferrule — ${s.title}` : "ferrule");
   },
   requestPaste
 );
+
+initChange({
+  active: () => mgr.active,
+  exists: (id) => mgr.all().some((s) => s.id === id),
+  reconnect: (id) => void mgr.reconnectQuietly(id),
+  status,
+});
 
 // Backend output routed to the tab that owns it.
 listen<{ id: string; b64: string }>("pty://data", (e) =>
@@ -128,6 +141,7 @@ listen<{ id: string; b64: string }>("pty://data", (e) =>
 );
 listen<{ id: string } & ExitInfo>("pty://exit", (e) => {
   mgr.markClosed(e.payload.id, { code: e.payload.code ?? null, auth_failed: !!e.payload.auth_failed });
+  changeSessionClosed(e.payload.id);
   updateInfo();
 });
 
@@ -885,7 +899,9 @@ function buildCommands(): PaletteCommand[] {
     { title: "Open triggers", run: openTriggers },
     { title: "Open tunnels (port-forward / SOCKS)", run: openTunnels },
     { title: "Open config snapshots / diff", run: openConfigs },
+    { title: "Open backups and drift", run: openBackups },
     { title: "Open logs & recordings", run: openEvidence },
+    { title: "Check for updates", run: () => void checkForUpdate(status) },
     {
       title: mgr.isAutoReconnect ? "Auto-reconnect: ON → turn off" : "Auto-reconnect dropped links",
       run: () => status(mgr.setAutoReconnect(!mgr.isAutoReconnect) ? "auto-reconnect ON" : "auto-reconnect off"),
@@ -893,6 +909,9 @@ function buildCommands(): PaletteCommand[] {
     { title: "Evidence: toggle sealing (encrypt at rest)", run: () => void toggleSeal() },
     { title: "Evidence: set directory (engagement folder)…", run: () => void chooseEvidenceDir() },
     { title: "Toggle logging — plain text + timestamps (active tab)", run: () => void togglePlainLog() },
+    { title: "Protected change: undo unless kept…", run: () => void startChange() },
+    { title: "Staged rollout to several devices…", run: openRollout },
+    { title: "Open tables (interfaces, routes, neighbours…)", run: openTables },
     { title: "Change window: capture BEFORE config", run: captureBefore },
     { title: "Change window: capture AFTER config + diff", run: captureAfter },
     { title: "Serial: send Break", run: () => void serialBreak() },
@@ -971,11 +990,15 @@ menuButton(document.getElementById("toolsMenu")!, () => [
   { label: "Snippets…", run: openSnippets },
   { label: "Macros…", run: openMacros },
   { label: "Triggers…", run: openTriggers },
-  { heading: "Change window" },
+  { heading: "Changes" },
+  { label: "Protected change…", disabled: !mgr.active || mgr.active.closed, run: () => void startChange() },
+  { label: "Staged rollout…", run: openRollout },
   { label: "Capture config before", disabled: !mgr.active, run: captureBefore },
   { label: "Capture config after, and compare", disabled: !mgr.active, run: captureAfter },
   { label: "Config snapshots…", run: openConfigs },
+  { label: "Backups and drift…", run: openBackups },
   { heading: "Network" },
+  { label: "Tables…", run: openTables },
   { label: "Tunnels…", run: openTunnels },
   { label: "netssh console…", run: openBridge },
   { label: "Copilot…", run: openCopilot },
@@ -1002,6 +1025,13 @@ menuButton(document.getElementById("settingsMenu")!, () => [
   { label: "Turn evidence encryption on or off", run: () => void toggleSeal() },
   "-",
   ...agentCommands().map((c) => ({ label: c.title, run: c.run })),
+  "-",
+  { label: "Check for updates now", run: () => void checkForUpdate(status) },
+  {
+    label: "Check for updates at launch",
+    checked: checksAtLaunch(),
+    run: () => status(toggleLaunchCheck() ? "ferrule will ask GitHub for a newer version at launch" : "Update check at launch is off"),
+  },
 ], focusTerm);
 
 initConnect({
@@ -1020,6 +1050,16 @@ initCopilot({
 void rescanPorts();
 void loadTree();
 void refreshVault();
+initBackups();
+initRollout({
+  sessions: () => mgr.all(),
+  chosen: () => mgr.broadcastGroup,
+  active: () => mgr.active,
+  reconnect: (id) => void mgr.reconnectQuietly(id),
+  status,
+});
+initTables({ sessions: () => mgr.all(), active: () => mgr.active });
+if (checksAtLaunch()) void checkForUpdate(status, true);
 // Restore last session's tabs; if there were none, start a fresh local shell.
 void restoreWorkspace().then((restored) => {
   if (!restored) openLocal();

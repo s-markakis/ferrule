@@ -2,7 +2,7 @@
 // nature — a prompt is just text — so it only ever *upgrades* confidence when a
 // known pattern matches; unrecognised output never resets a known device.
 
-export type Device = "cisco" | "cisco-config" | "mikrotik" | "linux" | "unknown";
+export type Device = "cisco" | "cisco-config" | "mikrotik" | "junos" | "junos-config" | "linux" | "unknown";
 
 // CSI, OSC (window titles) and two-/three-byte escapes — the last include
 // ESC 7 / ESC 8, which RouterOS 7 puts around its prompt.
@@ -34,6 +34,11 @@ export function currentLine(clean: string): string {
   return line.slice(line.lastIndexOf("\r") + 1);
 }
 
+// The line above the bottom one.
+export function lineAbove(clean: string): string {
+  return currentLine(clean.slice(0, Math.max(0, clean.lastIndexOf("\n"))));
+}
+
 export function deviceLabel(d: Device): string {
   switch (d) {
     case "cisco":
@@ -42,6 +47,10 @@ export function deviceLabel(d: Device): string {
       return "Cisco IOS — CONFIG MODE";
     case "mikrotik":
       return "MikroTik RouterOS";
+    case "junos":
+      return "Juniper Junos";
+    case "junos-config":
+      return "Juniper Junos — CONFIG MODE";
     case "linux":
       return "shell";
     default:
@@ -57,6 +66,10 @@ export function deviceShort(d: Device): string {
       return "CFG";
     case "mikrotik":
       return "ROS";
+    case "junos":
+      return "JNS";
+    case "junos-config":
+      return "CFG";
     case "linux":
       return "sh";
     default:
@@ -65,18 +78,23 @@ export function deviceShort(d: Device): string {
 }
 
 export function isNetworkDevice(d: Device): boolean {
-  return d === "cisco" || d === "cisco-config" || d === "mikrotik";
+  return d !== "linux" && d !== "unknown";
 }
 
 // Classify from the current (last) line of output. Order matters: the most
 // specific patterns win, and linux (`user@host:…$`) is tested before the bare
 // `hostname#` Cisco form so a shell prompt isn't mis-read as a router.
-export function detectPrompt(line: string): Device | null {
+// `above` is the line before it.
+export function detectPrompt(line: string, above = ""): Device | null {
   const s = line.trimEnd();
   if (!s) return null;
   if (/\((?:config|cfg)[^)]*\)\s*#$/i.test(s)) return "cisco-config";
   if (/^\[[^@\]]+@[^\]]+\]\s*(?:\/[\w\-/ ]*)?(?:<SAFE>|>)$/.test(s)) return "mikrotik";
   if (/[\w.\-]+@[\w.\-]+:.*[$#]$/.test(s)) return "linux";
+  // Junos: "user@router>" and, in config mode, "user@router#". Some shells use
+  // the second form too, so that one counts only under Junos's "[edit …]" line.
+  if (/^[\w.\-]+@[\w.\-]+>$/.test(s)) return "junos";
+  if (/^[\w.\-]+@[\w.\-]+#$/.test(s) && /^\[edit[^\]]*\]$/.test(above.trim())) return "junos-config";
   if (/^[A-Za-z][\w.\-]{0,63}[>#]$/.test(s)) return "cisco";
   return null;
 }

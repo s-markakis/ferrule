@@ -28,6 +28,7 @@ to generate configuration, output only the commands in a single fenced code bloc
 
 fn device_hint(device: &str) -> &'static str {
     match device {
+        "junos" | "junos-config" => "Target device: Juniper Junos — use Junos CLI syntax.",
         "cisco" | "cisco-config" => "Target device: Cisco IOS — use IOS CLI syntax.",
         "mikrotik" => "Target device: MikroTik RouterOS — use RouterOS CLI syntax.",
         "linux" => "Target: a Unix/Linux shell.",

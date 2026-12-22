@@ -4,7 +4,7 @@ A network engineer's terminal: SSH, serial, Telnet and local shells in one windo
 
 <p align="center">
 <a href="https://github.com/s-markakis/ferrule/actions/workflows/ci.yml"><img src="https://github.com/s-markakis/ferrule/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-<img src="https://img.shields.io/badge/version-0.2.0-black" alt="Version 0.2.0">
+<img src="https://img.shields.io/badge/version-0.3.0-black" alt="Version 0.3.0">
 <img src="https://img.shields.io/badge/desktop-mac%20%7C%20linux%20%7C%20win-black" alt="Desktop">
 <img src="https://img.shields.io/badge/tests-123%20frontend%20%2B%2067%20rust-brightgreen" alt="Tests">
 <img src="https://img.shields.io/badge/Tauri%202-Rust%20%2B%20TypeScript-c63d1f" alt="Tauri 2, Rust and TypeScript">
@@ -27,7 +27,8 @@ A network engineer's terminal: SSH, serial, Telnet and local shells in one windo
 
 **What makes it different**
 
-- **It knows the device.** Cisco IOS and MikroTik RouterOS are recognised from their prompt, which drives the live-device banner, config capture and error detection.
+- **It can take a change back.** A protected change is undone by the device unless you keep it, and ferrule tells you which neighbours, links and routes it cost.
+- **It knows the device.** MikroTik RouterOS, Cisco IOS and Junos are recognised from their prompt, which drives the live-device banner, config capture and error detection.
 - **It uses your OpenSSH.** SSH tabs run the system `ssh`, so your keys, agent, `known_hosts`, `ProxyJump` and `ssh_config` just work.
 - **It slows you down where it matters.** Multi-line pastes wait for confirmation, production tabs are coloured, and a bad broadcast stops at the first device.
 - **It keeps evidence.** Logs, recordings and config snapshots are owner-only, hashed, and can be sealed to the vault's key.
@@ -41,15 +42,16 @@ A network engineer's terminal: SSH, serial, Telnet and local shells in one windo
 3. [Tutorial 1: Connect to a device](#tutorial-1-connect-to-a-device)
 4. [Tutorial 2: Change several devices safely](#tutorial-2-change-several-devices-safely)
 5. [Tutorial 3: Prove a config change](#tutorial-3-prove-a-config-change)
-6. [Feature reference](#feature-reference)
-7. [Keyboard shortcuts](#keyboard-shortcuts)
-8. [How it works (architecture)](#how-it-works-architecture)
-9. [AI access: netssh, copilot, Claude Code](#ai-access-netssh-copilot-claude-code)
-10. [Credential vault](#credential-vault)
-11. [Safe defaults and authorized use](#safe-defaults-and-authorized-use)
-12. [Tests](#tests)
-13. [Project layout](#project-layout)
-14. [Releasing](#releasing-macos)
+6. [Tutorial 4: Make a change that undoes itself](#tutorial-4-make-a-change-that-undoes-itself)
+7. [Feature reference](#feature-reference)
+8. [Keyboard shortcuts](#keyboard-shortcuts)
+9. [How it works (architecture)](#how-it-works-architecture)
+10. [AI access: netssh, copilot, Claude Code](#ai-access-netssh-copilot-claude-code)
+11. [Credential vault](#credential-vault)
+12. [Safe defaults and authorized use](#safe-defaults-and-authorized-use)
+13. [Tests](#tests)
+14. [Project layout](#project-layout)
+15. [Releasing](#releasing-macos)
 
 ---
 
@@ -203,6 +205,41 @@ two captures doesn't show up as a change.
 
 ---
 
+## Tutorial 4: Make a change that undoes itself
+
+> Goal: change a remote router without the risk of locking yourself out.
+
+1. On the device's tab, open *Tools → Protected change…* and say how many minutes you need.
+   ferrule notes the state of the device, saves its config, and turns on the device's undo.
+2. Make the change in the terminal. A bar above it counts down.
+3. Press **Keep**. ferrule compares interfaces, addresses, routes, OSPF, BGP and ARP with how
+   they were. If nothing was lost, the change stays. If something was, you see what, and
+   choose between *Undo* and *Keep anyway*.
+
+If time runs out, or you lose the connection, the change is undone.
+
+| | Uses | If you are locked out |
+|---|---|---|
+| MikroTik | Safe Mode | RouterOS undoes it once it notices the session is dead: about 2 minutes on RouterOS 7.24 |
+| Cisco IOS | `configure terminal revert timer` | the device undoes it when the timer ends. Needs a config archive (`archive`, then `path flash:cfg`) |
+| Junos | `commit confirmed` | the device undoes it when the timer ends. Edits are not live until you press **Apply** |
+
+**RouterOS can undo only its last 100 actions.** Beyond that Safe Mode undoes *nothing*, while
+the prompt still says `<SAFE>`. ferrule checks for this and tells you; one `/import` or script
+can use up all 100.
+
+The MikroTik side is tested on real RouterOS 7.24. **Cisco and Junos are written from their
+documentation and tested only against simulated devices**: try them in a lab first.
+
+### The same change on many devices
+
+*Tools → Staged rollout…* gives the commands to one device, checks it, and asks before it goes
+on to the rest in small groups. A rejected line, a lost neighbour, link or route, or a device
+that stops answering undoes that device and stops the rollout. Devices that already passed
+keep the change.
+
+---
+
 ## Feature reference
 
 <details open>
@@ -303,6 +340,36 @@ forward`) and removed with `-O cancel`; it ends when the tab does. Without a
 live socket it is a standalone headless `ssh -N` (key/agent auth only).
 
 *Tools → Tunnels…* opens local (`-L`), remote (`-R`) and SOCKS (`-D`) forwards.
+
+</details>
+
+<details>
+<summary><strong>Scheduled backups and drift</strong></summary>
+
+*Tools → Backups and drift…* is a front end to [`router-backup`](https://github.com/s-markakis/router-backup-orchestrator), a separate command-line
+tool that backs up router configs and encrypts them. ferrule reads its device list and
+history, and runs it when you ask; it never reads the device passwords stored there.
+
+- **Changed** marks a device whose config differs from the one you last marked as
+  reviewed. The status bar shows how many there are.
+- **Show what changed** compares the two, leaving out lines that differ in every
+  export, such as timestamps. The diff is the real config, so it can show secrets.
+- **Schedule** sets how often a device is backed up. The schedule only runs while
+  `router-backup scheduler` is running, and the panel says so when it isn't.
+- If the backup key has a passphrase, ferrule asks for it and forgets it when you
+  close the panel.
+
+Without `router-backup` installed, nothing else in ferrule is affected.
+
+</details>
+
+<details>
+<summary><strong>Tables</strong></summary>
+
+*Tools → Tables…* reads interfaces, addresses, routes, OSPF neighbours, BGP sessions or ARP
+from the active device, or from all open ones, into one table you can sort, filter and copy as
+CSV. **Only differences** hides the rows that are the same on every device. Above 2000 routes
+it shows only the count.
 
 </details>
 
@@ -507,6 +574,13 @@ penetration testing of devices you own or have written permission to access.
 - **Hash manifest:** every finished log, cast and snapshot gets its SHA-256
   appended to a `SHA256SUMS` file beside it (`shasum -a 256 -c SHA256SUMS`),
   taken over what is actually stored — the sealed file when sealing is on.
+- **Signed chain:** each finished file also gets a line in `chain.jsonl` that includes the
+  hash of the line before. *Tools → Logs & recordings… → Verify* finds files that were changed,
+  removed or added, and lines that were edited. **Sign…** signs the chain with an ML-DSA-87 key
+  (through `qsafe`), so it can't be rebuilt without your passphrase. It doesn't prove the
+  computer's clock was right, or that everything was recorded, and files captured after the
+  last signature are not covered by it. To let someone else check, give them the key's
+  fingerprint separately from the folder.
 - **Evidence directory:** ⌘K → *Evidence: set directory (engagement folder)…*
   sends captures to `<dir>/ferrule/{logs,casts,configs}` instead of the app
   config dir. The directory must already exist; if it is missing at launch (an
@@ -515,6 +589,9 @@ penetration testing of devices you own or have written permission to access.
 - **Readable logs:** ⌘K → *Toggle logging — plain text + timestamps* writes
   escape-free text with a UTC timestamp per line (`.txt`) instead of raw bytes.
 - Agent access (the control socket) is off at every launch — see above.
+- **No update check unless you ask.** *Settings → Check for updates at launch* is off by
+  default. When on, or with *Check for updates now*, ferrule asks GitHub for the latest
+  version number. It never downloads or installs anything; the notice opens the release page.
 - The copilot sends terminal context over plain HTTP, so it refuses an endpoint
   that isn't on this machine unless `GOLEM_ALLOW_REMOTE=1` is set.
 - Auto-reconnect retries a dropped link at most 5 times, never after a clean
@@ -541,13 +618,15 @@ matcher, the agent control dispatch (off / shared / read-only / prod-confirm /
 audit), tunnel specs, SFTP quoting and `ls -l` parsing, vault parsing, the
 copilot loopback check, base64, and the sessions/snippets TOML round-trips. One
 test drives the real `qsafe` binary (vault save/unlock, evidence seal/unseal)
-and skips itself where qsafe isn't installed. The frontend (`vitest`) covers the
+and skips itself where qsafe isn't installed. Another starts a private `sshd` on
+127.0.0.1 with generated keys, moves real files over SFTP and sends traffic through
+local, remote and SOCKS tunnels. The frontend (`vitest`) covers the
 pure modules: prompt detection, keyword highlighting, the wire decoding and
 auto-reconnect policy, and the type/target/newline helpers. DOM/Tauri/xterm-bound
 code (manager, session, transports) is exercised by running the app.
 
 **Smoke test** — `scripts/smoke.py` launches the real app against a throwaway
-home directory with a stand-in shell and a fake telnet server. Both ask the
+home directory with a stand-in shell, a fake telnet server and a virtual serial port. Each asks the
 terminal a question; an answer can only arrive if bytes went backend → webview
 → xterm.js → backend → transport, so it catches what unit tests can't (a broken
 CSP, a renamed IPC payload, a webview that never renders). It also checks the
@@ -576,11 +655,15 @@ src/                  frontend
   session.ts          one terminal and its session
   detect.ts           device from prompt
   capture.ts, diff.ts config capture and comparison
+  protect.ts          undo protection per vendor
+  tables.ts, checks.ts device tables, and before/after comparison
+  rollout.ts          one device first, then the rest
 src-tauri/src/        backend
   transport.rs        the byte-pipe trait
   pty.rs, serial.rs, tcp.rs, xmodem.rs
   sshargs.rs          the one place a target becomes ssh arguments
-  vault.rs, evidence.rs
+  vault.rs, evidence.rs, chain.rs
+  backup.rs, update.rs
   control.rs          socket for agent access
 mcp/                  MCP server that relays the control socket
 scripts/              layout check, smoke test, release, README pictures
@@ -596,7 +679,7 @@ in the environment (`APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`,
 `APPLE_TEAM_ID`), then verifies the result with `codesign`, `spctl` and
 `stapler`.
 
-v0.2.0 did not go through it: it is ad-hoc signed and not notarized, because
+v0.2.0 and v0.3.0 did not go through it: they are ad-hoc signed and not notarized, because
 there is no Developer ID certificate yet. A release like that must say so in its
 notes, with the **Open Anyway** steps and the SHA-256.
 

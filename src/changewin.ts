@@ -33,54 +33,56 @@ function hostOf(s: Session): string {
   return s.spec.kind === "ssh" || s.spec.kind === "tcp" ? s.spec.host : s.title;
 }
 
-async function capture(tag: "before" | "after") {
-  const s = getActive();
+// Save one config; false if it could not be read.
+export async function captureConfig(tag: "before" | "after", s = getActive()): Promise<boolean> {
   if (!s || s.closed) {
     status("change window: no live session");
-    return;
+    return false;
   }
   const plan = captureCommands(s.device);
   if ("error" in plan) {
     status(`change window: ${plan.error}`);
-    return;
+    return false;
   }
   status(`capturing ${tag} config…`);
   if (plan.pre && (await s.capture(plan.pre, 10000)) === null) {
     status(`change window: no prompt back after "${plan.pre}"`);
-    return;
+    return false;
   }
   const raw = await s.capture(plan.cmd, 90000);
   if (raw === null) {
     status("change window: capture timed out (no prompt came back)");
-    return;
+    return false;
   }
   const text = cleanCapture(raw, plan.cmd);
   if (!text.trim()) {
     status("change window: the device returned an empty config — not saved");
-    return;
+    return false;
   }
   const host = hostOf(s);
   try {
     const name = await invoke<string>("snapshot_save", { host, text, tag });
     if (tag === "before") {
       status(`BEFORE captured for ${host} (${text.split("\n").length} lines) — make the change, then capture AFTER`);
-      return;
+      return true;
     }
     const files = await invoke<EvidenceFile[]>("evidence_list", { kind: "configs" });
     const before = latestBefore(files, host);
     if (!before) {
       status(`AFTER captured for ${host}, but there is no BEFORE snapshot to compare with`);
-      return;
+      return true;
     }
     status(`AFTER captured for ${host} — diff against ${before}`);
     showDiff(before, name);
+    return true;
   } catch (e) {
     status(`change window: ${e}`);
+    return false;
   }
 }
 
-export const captureBefore = () => void capture("before");
-export const captureAfter = () => void capture("after");
+export const captureBefore = () => void captureConfig("before");
+export const captureAfter = () => void captureConfig("after");
 
 export function initChangeWindow(deps: { getActive: () => Session | null; status: (msg: string) => void }) {
   getActive = deps.getActive;

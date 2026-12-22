@@ -53,6 +53,7 @@ export function openXfer(tab: { id: string; title: string } | null, status: (m: 
   close.textContent = "Close";
   const go = document.createElement("button");
   go.textContent = "Send";
+  go.className = "primary";
   actions.append(close, go);
   box.append(h, info, path, proto, state, actions);
   modal.appendChild(box);

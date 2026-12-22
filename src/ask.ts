@@ -24,6 +24,7 @@ function ask(title: string, hint: string, secret: boolean, value: string): Promi
     cancel.textContent = "Cancel";
     const ok = document.createElement("button");
     ok.textContent = "OK";
+    ok.className = "primary";
     actions.append(cancel, ok);
     box.append(h, info, input, actions);
     modal.appendChild(box);

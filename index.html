@@ -7,108 +7,191 @@
     <link rel="stylesheet" href="/src/styles.css" />
   </head>
   <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" /><path d="M6 2.75v10.5" /></symbol>
+        <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></symbol>
+        <symbol id="i-bolt" viewBox="0 0 16 16"><path d="M9 1.75 3.5 9H8l-1 5.25L12.5 7H8z" /></symbol>
+        <symbol id="i-cast" viewBox="0 0 16 16"><circle cx="8" cy="8" r="1.5" /><path d="M4.8 4.8a4.5 4.5 0 0 0 0 6.4M11.2 4.8a4.5 4.5 0 0 1 0 6.4M2.7 2.7a7.5 7.5 0 0 0 0 10.6M13.3 2.7a7.5 7.5 0 0 1 0 10.6" /></symbol>
+        <symbol id="i-log" viewBox="0 0 16 16"><path d="M4 1.75h5.5L13 5.25v9H4zM9.25 2v3.5h3.5M6.25 8.5h4.5M6.25 11h4.5" /></symbol>
+        <symbol id="i-rec" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25" /><circle cx="8" cy="8" r="2.75" fill="currentColor" stroke="none" /></symbol>
+        <symbol id="i-split" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" /><path d="M8 2.75v10.5" /></symbol>
+        <symbol id="i-find" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" /><path d="m10.5 10.5 3.75 3.75" /></symbol>
+        <symbol id="i-terminal" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" /><path d="m4.5 6 2 2-2 2M8.5 10.25h3" /></symbol>
+        <symbol id="i-tools" viewBox="0 0 16 16"><path d="M2 4.5h6.5M12.5 4.5H14M2 11.5h1.5M7.5 11.5H14" /><circle cx="10.5" cy="4.5" r="1.75" /><circle cx="5.5" cy="11.5" r="1.75" /></symbol>
+        <symbol id="i-gear" viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.1" /><path d="M6.73 3.27L6.95 1.38L9.05 1.38L9.27 3.27L10.45 3.76L11.94 2.58L13.42 4.06L12.24 5.55L12.73 6.73L14.62 6.95L14.62 9.05L12.73 9.27L12.24 10.45L13.42 11.94L11.94 13.42L10.45 12.24L9.27 12.73L9.05 14.62L6.95 14.62L6.73 12.73L5.55 12.24L4.06 13.42L2.58 11.94L3.76 10.45L3.27 9.27L1.38 9.05L1.38 6.95L3.27 6.73L3.76 5.55L2.58 4.06L4.06 2.58L5.55 3.76z" /></symbol>
+        <symbol id="i-lock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.75" /><path d="M5.25 7V4.75a2.75 2.75 0 0 1 5.5 0V7" /></symbol>
+        <symbol id="i-unlock" viewBox="0 0 16 16"><rect x="3" y="7" width="10" height="7" rx="1.75" /><path d="M5.25 7V4.75a2.75 2.75 0 0 1 5.3-1" /></symbol>
+        <symbol id="i-close" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8" /></symbol>
+        <symbol id="i-chevron" viewBox="0 0 16 16"><path d="m4.5 6.5 3.5 3.5 3.5-3.5" /></symbol>
+        <symbol id="i-up" viewBox="0 0 16 16"><path d="M8 13V3M3.75 7.25 8 3l4.25 4.25" /></symbol>
+        <symbol id="i-down" viewBox="0 0 16 16"><path d="M8 3v10M3.75 8.75 8 13l4.25-4.25" /></symbol>
+        <symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13.25 8a5.25 5.25 0 1 1-1.6-3.75M13.5 1.75v3h-3" /></symbol>
+        <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1" fill="currentColor" /><circle cx="8" cy="8" r="1" fill="currentColor" /><circle cx="12.5" cy="8" r="1" fill="currentColor" /></symbol>
+        <symbol id="i-play" viewBox="0 0 16 16"><path d="M5 3.25v9.5L12.5 8z" /></symbol>
+      </defs>
+    </svg>
     <div id="app">
-      <aside id="sidebar">
-        <div class="side-head">
-          <span class="side-title">Sessions</span>
-          <button id="theme" title="toggle light / dark">◐</button>
-          <input id="folder" type="text" placeholder="folder" title="folder for the active session when you hit ★" />
-          <button id="save" title="save the active session to the tree">★</button>
+      <header id="toolbar">
+        <button id="sidebarBtn" class="tool" title="Show or hide the sidebar" aria-label="Show or hide the sidebar"><svg class="icon" aria-hidden="true"><use href="#i-sidebar" /></svg></button>
+        <button id="newBtn" class="primary" title="New session: SSH, Telnet, TCP, serial or local"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg><span class="new-label">New session</span></button>
+        <div class="quick">
+          <svg class="icon" aria-hidden="true"><use href="#i-bolt" /></svg>
+          <input id="quick" type="text" placeholder="Quick connect: user@host" title="SSH to user@host[:port], or telnet://host, or tcp://host:port. Press Return to connect." autocomplete="off" autocapitalize="off" spellcheck="false" />
         </div>
-        <div class="vault">
-          <div class="vault-row">
-            <input id="vaultPass" type="password" placeholder="vault passphrase" autocomplete="off" />
-            <button id="vaultBtn">unlock</button>
-          </div>
-          <div class="vault-row">
-            <input id="credPass" type="password" placeholder="password → active SSH tab" autocomplete="off" disabled />
-            <button id="credSet" title="store this password in the vault for the active SSH tab" disabled>🔑</button>
-          </div>
-          <div id="vaultState" class="vault-state"></div>
+        <div class="tool-group" role="group" aria-label="Active session">
+          <button id="cast" class="tool" title="Type into several tabs at once" aria-label="Type into several tabs at once"><svg class="icon" aria-hidden="true"><use href="#i-cast" /></svg><span class="tool-label">Broadcast</span></button>
+          <button id="log" class="tool" title="Log the active session to a file" aria-label="Log the active session to a file"><svg class="icon" aria-hidden="true"><use href="#i-log" /></svg><span class="tool-label">Log</span></button>
+          <button id="rec" class="tool" title="Record the active session (asciinema)" aria-label="Record the active session (asciinema)"><svg class="icon" aria-hidden="true"><use href="#i-rec" /></svg><span class="tool-label">Record</span></button>
+          <button id="splitBtn" class="tool" title="Show two sessions side by side" aria-label="Show two sessions side by side"><svg class="icon" aria-hidden="true"><use href="#i-split" /></svg><span class="tool-label">Split</span></button>
+          <button id="findBtn" class="tool" title="Find in the scrollback" aria-label="Find in the scrollback"><svg class="icon" aria-hidden="true"><use href="#i-find" /></svg><span class="tool-label">Find</span></button>
         </div>
-        <input id="treeFilter" type="text" placeholder="filter sessions" spellcheck="false" autocomplete="off" />
-        <div id="tree"></div>
-      </aside>
-      <div id="sidebarResize" title="drag to resize · ⌘B to collapse"></div>
+        <div class="menus">
+          <button id="sessionMenu" class="tool" title="Session menu" aria-label="Session menu"><svg class="icon" aria-hidden="true"><use href="#i-terminal" /></svg><span class="menu-title">Session</span><svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg></button>
+          <button id="toolsMenu" class="tool" title="Tools menu" aria-label="Tools menu"><svg class="icon" aria-hidden="true"><use href="#i-tools" /></svg><span class="menu-title">Tools</span><svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg></button>
+          <button id="settingsMenu" class="tool" title="Settings" aria-label="Settings"><svg class="icon" aria-hidden="true"><use href="#i-gear" /></svg></button>
+        </div>
+      </header>
 
-      <main id="main">
-        <div id="bar">
-          <input
-            id="target"
-            type="text"
-            placeholder="user@host[:port]  ·  telnet://host  ·  tcp://host:port"
-            title="SSH target, or telnet://host[:port], or tcp://host:port for a raw socket — ↵ to connect"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-          />
-          <label class="chk" title="append legacy kex/cipher/host-key algorithms for old gear">
-            <input type="checkbox" id="legacy" /> legacy
-          </label>
-          <input
-            id="jump"
-            type="text"
-            class="jump"
-            placeholder="jump host (-J, optional)"
-            title="SSH ProxyJump: user@bastion[:port], comma-separated for multiple hops"
-            autocomplete="off"
-            autocapitalize="off"
-            spellcheck="false"
-          />
-          <button id="connect" title="connect to the target (SSH unless it starts with telnet:// or tcp://)">connect</button>
-          <button id="local">local</button>
-          <span class="sep"></span>
-          <select id="serialPort" title="serial port (cu.* on macOS)"></select>
-          <input id="baud" type="text" inputmode="numeric" value="9600" title="baud rate" />
-          <input id="framing" type="text" value="8N1" title="framing: data bits, parity (N/O/E), stop bits — e.g. 8N1, 7E1" spellcheck="false" />
-          <select id="flow" title="flow control">
-            <option value="none">no flow</option>
-            <option value="hardware">RTS/CTS</option>
-            <option value="software">XON/XOFF</option>
-          </select>
-          <button id="serial">serial</button>
-          <button id="rescan" title="rescan serial ports">⟳</button>
+      <div id="body">
+        <aside id="sidebar">
+          <div class="side-head">
+            <span class="side-title">Sessions</span>
+            <button id="save" class="tool" title="Save the active session here" aria-label="Save the active session here"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg></button>
+          </div>
+          <input id="treeFilter" type="search" placeholder="Filter" aria-label="Filter saved sessions" spellcheck="false" autocomplete="off" />
+          <div id="tree"></div>
+          <button id="vaultOpen" class="side-foot" title="Saved passwords">
+            <span id="vaultIcon"></span><span class="side-foot-label">Vault</span><span id="vaultBadge" class="muted"></span>
+          </button>
+        </aside>
+        <div id="sidebarResize" title="Drag to resize"></div>
+
+        <main id="main">
+          <div id="tabstrip">
+            <div id="tabs" role="tablist"></div>
+            <button id="tabNew" class="tool" title="New local shell" aria-label="New local shell"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg></button>
+          </div>
+          <div id="banner" class="banner"></div>
+          <div id="castInputBar" class="bar castbar hidden">
+            <span class="bar-label">Broadcast</span>
+            <input id="castInput" class="mono" type="text" spellcheck="false" placeholder="Return: send to all · Shift-Return: one device at a time, stop on error" />
+          </div>
+          <div id="searchBar" class="bar hidden">
+            <input id="searchInput" type="text" placeholder="Find in scrollback" spellcheck="false" />
+            <button id="searchPrev" class="tool" title="Previous match" aria-label="Previous match"><svg class="icon" aria-hidden="true"><use href="#i-up" /></svg></button>
+            <button id="searchNext" class="tool" title="Next match" aria-label="Next match"><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg></button>
+            <button id="searchClose" class="tool" title="Close" aria-label="Close search"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
+          </div>
+          <div id="terms">
+            <div id="empty" class="hidden">
+              <img src="/src-tauri/icons/logo.svg" width="72" height="72" alt="" draggable="false" />
+              <div class="empty-title">No open sessions</div>
+              <div class="muted">Connect to a device, or pick one from the sidebar.</div>
+              <div class="empty-actions">
+                <button id="emptyNew" class="primary">New session</button>
+                <button id="emptyLocal">Local shell</button>
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
+
+      <footer id="statusbar">
+        <span id="sbMsg" role="status"></span>
+        <span id="sbInfo"></span>
+      </footer>
+    </div>
+
+    <div id="connModal" class="modal hidden">
+      <div class="modal-box conn-box" role="dialog" aria-label="New session">
+        <div class="modal-head">
+          <span class="modal-title">New session</span>
+          <button id="connClose" title="Close" aria-label="Close">✕</button>
         </div>
-        <div id="tabstrip">
-          <button id="cast" title="broadcast typing to the selected tabs">⇉ cast</button>
-          <button id="guard" title="confirm multi-line pastes before sending">⛉ guard</button>
-          <button id="log" title="log the active session to a file">● log</button>
-          <button id="rec" title="record session as asciinema .cast (replayable evidence)">⏺ rec</button>
-          <button id="hl" title="highlight keywords (errors, warnings, up/ok)">hl</button>
-          <span class="tsep" title="panels (sftp, snippets, netssh, copilot) live in the ⌘K palette"></span>
-          <div id="tabs"></div>
+        <div id="connKind" class="segmented" role="group" aria-label="Connection type">
+          <button data-kind="ssh">SSH</button>
+          <button data-kind="telnet">Telnet</button>
+          <button data-kind="tcp">Raw TCP</button>
+          <button data-kind="serial">Serial</button>
+          <button data-kind="local">Local</button>
         </div>
-        <div id="castInputBar" class="castbar hidden">
-          <input id="castInput" type="text" spellcheck="false" placeholder="broadcast to group — ↵ all at once · ⇧↵ rolling: one device at a time, stops on the first error" />
+        <div class="form">
+          <div class="form-group">
+            <label class="row" data-for="ssh telnet tcp"><span>Host</span><input id="target" type="text" placeholder="192.168.88.1" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
+            <label class="row" data-for="ssh telnet tcp"><span>Port</span><input id="connPort" type="text" inputmode="numeric" autocomplete="off" /></label>
+            <label class="row" data-for="ssh"><span>User</span><input id="connUser" type="text" placeholder="from ssh config" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
+            <label class="row" data-for="ssh"><span>Jump host</span><input id="jump" type="text" placeholder="optional: user@bastion" title="SSH ProxyJump: user@bastion[:port], comma-separated for several hops" autocomplete="off" autocapitalize="off" spellcheck="false" /></label>
+            <label class="row" data-for="ssh" title="Allow the SHA-1 and CBC algorithms that old equipment needs"><span>Allow legacy algorithms</span><input id="legacy" type="checkbox" /></label>
+            <div class="row" data-for="serial"><label for="serialPort">Port</label><span class="row-pair"><select id="serialPort"></select><button id="rescan" title="Rescan serial ports" aria-label="Rescan serial ports"><svg class="icon" aria-hidden="true"><use href="#i-refresh" /></svg></button></span></div>
+            <label class="row" data-for="serial"><span>Baud rate</span><input id="baud" type="text" inputmode="numeric" value="9600" list="bauds" /></label>
+            <label class="row" data-for="serial"><span>Framing</span><input id="framing" type="text" value="8N1" title="Data bits, parity (N/O/E), stop bits: 8N1, 7E1…" spellcheck="false" /></label>
+            <label class="row" data-for="serial"><span>Flow control</span><select id="flow">
+              <option value="none">None</option>
+              <option value="hardware">RTS/CTS</option>
+              <option value="software">XON/XOFF</option>
+            </select></label>
+            <div class="row muted" data-for="local">Opens your login shell on this computer.</div>
+          </div>
+          <div class="form-group">
+            <label class="row"><span>Name</span><input id="connName" type="text" placeholder="optional" spellcheck="false" autocomplete="off" /></label>
+            <label class="row"><span>Environment</span><select id="connEnv">
+              <option value="">None</option>
+              <option value="prod">Production</option>
+              <option value="staging">Staging</option>
+              <option value="lab">Lab</option>
+            </select></label>
+            <label class="row"><span>Save to sidebar</span><input id="connSave" type="checkbox" /></label>
+            <label id="connFolderRow" class="row hidden"><span>Folder</span><input id="connFolder" type="text" placeholder="optional: Client/Site" list="connFolders" spellcheck="false" autocomplete="off" /></label>
+          </div>
         </div>
-        <div id="banner" class="banner"></div>
-        <div id="searchBar" class="searchbar hidden">
-          <input id="searchInput" type="text" placeholder="find in scrollback (↵ next, ⇧↵ prev)" spellcheck="false" />
-          <button id="searchPrev" title="previous">↑</button>
-          <button id="searchNext" title="next">↓</button>
-          <button id="searchClose" title="close">✕</button>
+        <datalist id="connFolders"></datalist>
+        <datalist id="bauds"><option value="9600"></option><option value="19200"></option><option value="38400"></option><option value="57600"></option><option value="115200"></option></datalist>
+        <div class="muted note" data-for="telnet tcp">Not encrypted: anything you type, passwords included, can be read on the network.</div>
+        <div id="connError" class="error" role="alert"></div>
+        <div class="modal-actions">
+          <button id="connCancel">Cancel</button>
+          <button id="connGo" class="primary">Connect</button>
         </div>
-        <div id="terms"></div>
-        <div id="statusbar">
-          <span id="sbMsg"></span>
-          <span id="sbInfo"></span>
+      </div>
+    </div>
+
+    <div id="vaultModal" class="modal hidden">
+      <div class="modal-box vault-box" role="dialog" aria-label="Vault">
+        <div class="modal-head">
+          <span class="modal-title">Vault</span>
+          <button id="vaultClose" title="Close" aria-label="Close">✕</button>
         </div>
-      </main>
+        <div class="muted">Device passwords, encrypted on this computer. While the vault is unlocked, SSH logins are filled in for you.</div>
+        <div class="field-row">
+          <input id="vaultPass" type="password" placeholder="Vault passphrase" autocomplete="off" />
+          <button id="vaultBtn" class="primary">Unlock</button>
+        </div>
+        <div id="vaultCred" class="form-group padded">
+          <div>Password for <b id="vaultTarget"></b></div>
+          <input id="credPass" type="password" placeholder="Password" autocomplete="off" disabled />
+          <div class="modal-actions">
+            <button id="enableSet" title="Typed only when you ask for it, from the Session menu" disabled>Save as enable secret</button>
+            <button id="credSet" disabled>Save as login password</button>
+          </div>
+        </div>
+        <div id="vaultState" class="muted" role="status"></div>
+      </div>
     </div>
 
     <div id="sftpModal" class="modal hidden">
       <div class="modal-box sftp-box">
-        <div class="sftp-head">
+        <div class="modal-head">
           <span class="modal-title">SFTP</span>
           <button id="sftpUp" title="parent directory">↑</button>
-          <input id="sftpPath" type="text" spellcheck="false" />
-          <button id="sftpGo">go</button>
-          <button id="sftpClose" title="close">✕</button>
+          <input id="sftpPath" class="mono" type="text" spellcheck="false" />
+          <button id="sftpGo">Go</button>
+          <button id="sftpClose" title="Close" aria-label="Close">✕</button>
         </div>
         <div id="sftpList" class="sftp-list"></div>
-        <div class="sftp-foot">
+        <div class="field-row">
           <input id="sftpLocal" type="text" spellcheck="false" placeholder="local dir for ↓ downloads, or local file path to upload" />
-          <button id="sftpUpload">upload →</button>
+          <button id="sftpUpload">Upload</button>
         </div>
         <div id="sftpStatus" class="sftp-status"></div>
       </div>
@@ -116,29 +199,29 @@
 
     <div id="palModal" class="modal hidden">
       <div class="pal-box">
-        <input id="palInput" type="text" spellcheck="false" placeholder="type a command…  (↑↓ Enter · Esc)" />
+        <input id="palInput" type="text" spellcheck="false" placeholder="Search commands, tabs and saved sessions" />
         <div id="palList" class="pal-list"></div>
       </div>
     </div>
 
     <div id="aiModal" class="modal hidden">
       <div class="modal-box ai-box">
-        <div class="snip-head">
-          <span class="modal-title">copilot</span>
+        <div class="modal-head">
+          <span class="modal-title">Copilot</span>
           <select id="aiMode" title="what to ask the local model">
-            <option value="explain">explain</option>
-            <option value="suggest">suggest next</option>
-            <option value="fix">diagnose / fix</option>
-            <option value="config">generate config</option>
+            <option value="explain">Explain</option>
+            <option value="suggest">Suggest next step</option>
+            <option value="fix">Diagnose and fix</option>
+            <option value="config">Generate config</option>
           </select>
-          <span class="ai-device">device: <b id="aiDevice">unknown</b></span>
-          <button id="aiClose" title="close">✕</button>
+          <span class="ai-device">Device: <b id="aiDevice">unknown</b></span>
+          <button id="aiClose" title="Close" aria-label="Close">✕</button>
         </div>
-        <textarea id="aiContext" class="ai-context" spellcheck="false" placeholder="terminal context (auto-filled from the active tab; editable)"></textarea>
-        <div class="snip-add">
+        <textarea id="aiContext" class="ai-context mono" spellcheck="false" placeholder="terminal context (auto-filled from the active tab; editable)"></textarea>
+        <div class="field-row">
           <input id="aiQuestion" type="text" spellcheck="false" placeholder="question / what to generate (optional for explain)" />
-          <button id="aiAsk">ask</button>
-          <button id="aiSend" title="send the answer's commands to the active tab (via paste-guard)">→ terminal</button>
+          <button id="aiAsk">Ask</button>
+          <button id="aiSend" title="send the answer's commands to the active tab (via paste-guard)">Send to terminal</button>
         </div>
         <pre id="aiAnswer" class="ai-answer"></pre>
         <div id="aiStatus" class="sftp-status"></div>
@@ -147,18 +230,18 @@
 
     <div id="bridgeModal" class="modal hidden">
       <div class="modal-box bridge-box">
-        <div class="snip-head">
-          <span class="modal-title">netssh broker</span>
+        <div class="modal-head">
+          <span class="modal-title">netssh console</span>
           <button id="bridgeRefresh" title="refresh sessions">⟳</button>
-          <button id="bridgeClose" title="close">✕</button>
+          <button id="bridgeClose" title="Close" aria-label="Close">✕</button>
         </div>
         <div class="bridge-body">
           <div id="bridgeSessions" class="bridge-sessions"></div>
           <pre id="bridgeOut" class="bridge-out"></pre>
         </div>
-        <div class="snip-add">
-          <input id="bridgeCmd" type="text" spellcheck="false" placeholder="command → selected session (shared with golem)" />
-          <button id="bridgeRun">run</button>
+        <div class="field-row">
+          <input id="bridgeCmd" class="mono" type="text" spellcheck="false" placeholder="command → selected session (shared with golem)" />
+          <button id="bridgeRun">Run</button>
         </div>
         <div id="bridgeStatus" class="sftp-status"></div>
       </div>
@@ -166,64 +249,64 @@
 
     <div id="snipModal" class="modal hidden">
       <div class="modal-box snip-box">
-        <div class="snip-head">
+        <div class="modal-head">
           <span class="modal-title">Snippets</span>
-          <label class="chk"><input type="checkbox" id="snipFilter" checked /> match device</label>
-          <button id="snipClose" title="close">✕</button>
+          <label class="chk"><input type="checkbox" id="snipFilter" checked /> Match device</label>
+          <button id="snipClose" title="Close" aria-label="Close">✕</button>
         </div>
         <div id="snipList" class="snip-list"></div>
-        <div class="snip-add">
-          <input id="snipName" type="text" placeholder="name" spellcheck="false" />
+        <div class="field-row">
+          <input id="snipName" type="text" placeholder="Name" spellcheck="false" />
           <select id="snipDevice">
-            <option value="">any</option>
+            <option value="">Any device</option>
             <option value="cisco">Cisco</option>
             <option value="mikrotik">MikroTik</option>
-            <option value="linux">shell</option>
+            <option value="linux">Shell</option>
           </select>
-          <button id="snipSave">add</button>
+          <button id="snipSave">Add</button>
         </div>
-        <textarea id="snipBody" class="snip-body" placeholder="commands (one per line)" spellcheck="false"></textarea>
+        <textarea id="snipBody" class="snip-body mono" placeholder="Commands, one per line" spellcheck="false"></textarea>
         <div id="snipStatus" class="sftp-status"></div>
       </div>
     </div>
 
     <div id="macroModal" class="modal hidden">
       <div class="modal-box snip-box">
-        <div class="snip-head">
+        <div class="modal-head">
           <span class="modal-title">Macros</span>
-          <label class="chk"><input type="checkbox" id="macroFilter" checked /> match device</label>
-          <button id="macroClose" title="close">✕</button>
+          <label class="chk"><input type="checkbox" id="macroFilter" checked /> Match device</label>
+          <button id="macroClose" title="Close" aria-label="Close">✕</button>
         </div>
         <div id="macroList" class="snip-list"></div>
-        <div class="snip-add">
-          <input id="macroName" type="text" placeholder="name" spellcheck="false" />
+        <div class="field-row">
+          <input id="macroName" type="text" placeholder="Name" spellcheck="false" />
           <select id="macroDevice">
-            <option value="">any</option>
+            <option value="">Any device</option>
             <option value="cisco">Cisco</option>
             <option value="mikrotik">MikroTik</option>
-            <option value="linux">shell</option>
+            <option value="linux">Shell</option>
           </select>
-          <button id="macroSave">save</button>
+          <button id="macroSave">Save</button>
         </div>
-        <textarea id="macroBody" class="snip-body" spellcheck="false" placeholder="one step per line:  command  @@ expect-regex&#10;e.g.&#10;enable  @@ assword:&#10;conf t&#10;show run  @@ #"></textarea>
+        <textarea id="macroBody" class="snip-body mono" spellcheck="false" placeholder="one step per line:  command  @@ expect-regex&#10;e.g.&#10;enable  @@ assword:&#10;conf t&#10;show run  @@ #"></textarea>
         <div id="macroStatus" class="sftp-status"></div>
       </div>
     </div>
 
     <div id="trigModal" class="modal hidden">
       <div class="modal-box snip-box">
-        <div class="snip-head">
+        <div class="modal-head">
           <span class="modal-title">Triggers</span>
-          <button id="trigClose" title="close">✕</button>
+          <button id="trigClose" title="Close" aria-label="Close">✕</button>
         </div>
         <div id="trigList" class="snip-list"></div>
-        <div class="snip-add">
+        <div class="field-row">
           <input id="trigPattern" type="text" placeholder="regex (e.g. %LINK-3-UPDOWN|error)" spellcheck="false" />
           <select id="trigAction" title="what to do when a line matches">
-            <option value="alert">alert</option>
-            <option value="stopcast">stop broadcast</option>
+            <option value="alert">Alert</option>
+            <option value="stopcast">Stop broadcast</option>
           </select>
-          <button id="trigSave">add</button>
+          <button id="trigSave">Add</button>
         </div>
         <div id="trigStatus" class="sftp-status"></div>
       </div>
@@ -231,13 +314,13 @@
 
     <div id="evModal" class="modal hidden">
       <div class="modal-box ev-box">
-        <div class="snip-head">
-          <span class="modal-title">Logs &amp; casts</span>
-          <span id="evTabs" class="ev-tabs">
-            <button data-kind="logs" class="active">logs</button>
-            <button data-kind="casts">casts</button>
+        <div class="modal-head">
+          <span class="modal-title">Logs &amp; recordings</span>
+          <span id="evTabs" class="segmented">
+            <button data-kind="logs" class="active">Logs</button>
+            <button data-kind="casts">Recordings</button>
           </span>
-          <button id="evClose" title="close">✕</button>
+          <button id="evClose" title="Close" aria-label="Close">✕</button>
         </div>
         <div class="ev-body">
           <div id="evList" class="ev-list"></div>
@@ -249,22 +332,22 @@
 
     <div id="tunModal" class="modal hidden">
       <div class="modal-box snip-box">
-        <div class="snip-head">
+        <div class="modal-head">
           <span class="modal-title">Tunnels</span>
           <span class="ai-device"><b id="tunVia">—</b></span>
           <button id="tunRefresh" title="refresh">⟳</button>
-          <button id="tunClose" title="close">✕</button>
+          <button id="tunClose" title="Close" aria-label="Close">✕</button>
         </div>
         <div id="tunList" class="snip-list"></div>
-        <div class="snip-add">
+        <div class="field-row">
           <select id="tunKind" title="forward type">
-            <option value="local">-L local</option>
-            <option value="remote">-R remote</option>
-            <option value="dynamic">-D SOCKS</option>
+            <option value="local">Local (-L)</option>
+            <option value="remote">Remote (-R)</option>
+            <option value="dynamic">SOCKS (-D)</option>
           </select>
           <input id="tunBind" type="text" spellcheck="false" placeholder="bind (127.0.0.1:8080)" />
           <input id="tunDest" type="text" spellcheck="false" placeholder="dest (10.0.0.1:80)" />
-          <button id="tunAdd">open</button>
+          <button id="tunAdd">Open</button>
         </div>
         <div id="tunStatus" class="sftp-status"></div>
       </div>
@@ -272,10 +355,10 @@
 
     <div id="cfgModal" class="modal hidden">
       <div class="modal-box ev-box">
-        <div class="snip-head">
+        <div class="modal-head">
           <span class="modal-title">Config snapshots</span>
-          <button id="cfgSnap" title="snapshot the active tab's scrollback">⎘ snapshot active</button>
-          <button id="cfgClose" title="close">✕</button>
+          <button id="cfgSnap" title="snapshot the active tab's scrollback">Snapshot active tab</button>
+          <button id="cfgClose" title="Close" aria-label="Close">✕</button>
         </div>
         <div class="ev-body">
           <div id="cfgList" class="ev-list"></div>
@@ -292,7 +375,7 @@
         <pre id="pastePreview" class="modal-preview"></pre>
         <div class="modal-actions">
           <button id="pasteCancel">Cancel</button>
-          <button id="pasteSend">Send</button>
+          <button id="pasteSend" class="danger">Send</button>
         </div>
       </div>
     </div>

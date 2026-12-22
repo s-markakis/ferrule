@@ -62,6 +62,7 @@ function confirmSend(c: ConfirmReq) {
   deny.textContent = "Decline";
   const allow = document.createElement("button");
   allow.textContent = "Send";
+  allow.className = "danger";
   actions.append(deny, allow);
   box.append(h, info, pre, actions);
   modal.appendChild(box);

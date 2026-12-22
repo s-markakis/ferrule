@@ -1,4 +1,5 @@
 import type { Device } from "./detect";
+import { currentLine } from "./detect";
 
 // Device-specific knowledge for capturing a config and for judging whether a
 // command a device just ran was rejected. Pure, so it can be tested.
@@ -20,7 +21,9 @@ export function captureCommands(device: Device): { pre?: string; cmd: string } |
 // Turn what came back between sending `cmd` and the next prompt into the config
 // text: drop the echoed command (and anything before it) and the trailing prompt.
 export function cleanCapture(raw: string, cmd: string): string {
-  const lines = raw.replace(/\r\n?/g, "\n").split("\n");
+  // Cut the prompt the capture ended on first: it may have been drawn twice.
+  const end = raw.lastIndexOf("\n") + 1;
+  const lines = (raw.slice(0, end) + currentLine(raw)).replace(/\r+\n/g, "\n").split("\n").map((l) => l.replace(/^\r+/, ""));
   const echo = lines.findIndex((l) => l.includes(cmd));
   const body = lines.slice(echo >= 0 ? echo + 1 : 0);
   body.pop(); // the prompt the capture ended on
@@ -48,6 +51,17 @@ export function stripVolatile(text: string): string {
     .split("\n")
     .filter((l) => !VOLATILE.some((re) => re.test(l.trim())))
     .join("\n");
+}
+
+// RouterOS wraps /export to the terminal's width: "\", newline, four spaces, and
+// "\_" for a space that would start the next line. Two captures in differently
+// sized windows would differ everywhere, so undo it; then put each line of a
+// script on its own line again.
+export function forDiff(text: string): string {
+  if (/^# .* by RouterOS/im.test(text)) {
+    text = text.replace(/\\\r?\n {4}(\\_)?/g, (_, space) => (space ? " " : "")).replace(/\\r\\n/g, "$&\n");
+  }
+  return stripVolatile(text);
 }
 
 // The device rejected the command it was just given. Used to halt a rolling

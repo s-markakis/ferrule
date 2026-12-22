@@ -6,6 +6,7 @@ import { defineConfig, configDefaults } from "vitest/config";
 export default defineConfig({
   test: {
     environment: "node",
+    css: true, // markup.test.ts reads styles.css; the default is an empty stub
     include: ["src/**/*.test.ts"],
     exclude: [...configDefaults.exclude, "**/._*"],
   },

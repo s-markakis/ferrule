@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { diffStats } from "./diff";
-import { stripVolatile } from "./capture";
+import { forDiff } from "./capture";
 import { isSealed, readEvidence, sealedPassphrase } from "./evidence";
 
 // Config snapshots + diff. Snapshot captures the active tab's scrollback (run
@@ -114,7 +114,7 @@ async function renderDiff() {
       readEvidence("configs", compareName, pass),
     ]);
     // Ignore lines that change on every capture (timestamps, byte counts).
-    const { lines, added, removed } = diffStats(stripVolatile(a), stripVolatile(b));
+    const { lines, added, removed } = diffStats(forDiff(a), forDiff(b));
     const view = $("cfgDiff");
     view.innerHTML = "";
     for (const l of lines) {

@@ -7,6 +7,7 @@ import type { Device } from "./detect";
 import { deviceShort } from "./detect";
 import type { ExitInfo } from "./wire";
 import { reconnectDecision } from "./wire";
+import { afterClose } from "./panes";
 
 function newId(): string {
   try {
@@ -358,6 +359,7 @@ export class SessionManager {
     } catch (e) {
       s.term.write(`\r\n\x1b[31m${e}\x1b[0m\r\n`);
       s.markClosed();
+      this.renderTabs(); // show the dead tab as closed, with its ⟳ reconnect
     }
   }
 
@@ -548,23 +550,26 @@ export class SessionManager {
     this.shared.delete(id);
     this.logging.delete(id); // the dropped Transport closes its own log file
     this.recording.delete(id);
-    if (id === this.secondaryId) this.secondaryId = null;
 
-    if (this.activeId === id) {
-      const next = [...this.sessions.keys()].pop() ?? null;
-      this.activeId = next;
-      if (next) {
-        this.activate(next);
-      } else {
-        this.renderTabs();
-        this.onActiveChange(null);
-      }
+    const wasActive = this.activeId === id;
+    const next = afterClose({
+      ids: [...this.sessions.keys(), id],
+      active: this.activeId,
+      secondary: this.secondaryId,
+      closed: id,
+    });
+    this.secondaryId = next.secondary;
+    this.split = this.split && next.secondary !== null;
+    // Set activeId first so activate() doesn't treat the new active tab as the
+    // secondary and swap them.
+    this.activeId = next.active;
+    if (wasActive && next.active) {
+      this.activate(next.active);
     } else {
+      this.layout();
       this.renderTabs();
+      if (wasActive) this.onActiveChange(null);
     }
-    // Drop a secondary that no longer exists and re-apply the layout.
-    if (this.secondaryId && !this.sessions.has(this.secondaryId)) this.secondaryId = null;
-    this.layout();
     this.reconnectAttempts.delete(id);
     this.changed();
   }

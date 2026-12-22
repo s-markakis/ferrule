@@ -33,6 +33,7 @@ import type { ExitInfo } from "./wire";
 import { initAgent, agentCommands, agentMode } from "./agent";
 import { currentFontSize, setGlobalFontSize } from "./session";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { shortcutFor, modalCloseId, IS_MAC } from "./keys";
 
 // Set the theme class before any terminal is created, so the first xterm reads
 // the right palette from CSS.
@@ -535,52 +536,52 @@ document.getElementById("searchNext")!.addEventListener("click", () => mgr.searc
 document.getElementById("searchPrev")!.addEventListener("click", () => mgr.searchPrev(searchInput.value));
 document.getElementById("searchClose")!.addEventListener("click", closeSearch);
 
+// Escape closes the open panel through its own close button, so each panel's
+// cleanup still runs. Skipped while the paste-guard is up (handled above).
 document.addEventListener("keydown", (e) => {
-  const mod = e.metaKey || e.ctrlKey;
-  if (!mod) return;
-  if (e.key === "f") {
-    e.preventDefault();
-    openSearch();
-  } else if (e.key === "=" || e.key === "+") {
-    e.preventDefault();
-    mgr.setFontSize(setGlobalFontSize(currentFontSize() + 1));
-  } else if (e.key === "-") {
-    e.preventDefault();
-    mgr.setFontSize(setGlobalFontSize(currentFontSize() - 1));
-  } else if (e.key === "0") {
-    e.preventDefault();
-    mgr.setFontSize(setGlobalFontSize(13));
-  } else if (e.key === "k") {
-    e.preventDefault();
-    openPalette();
-  } else if (e.key === "t") {
-    e.preventDefault();
-    openLocal();
-  } else if (e.key === "w") {
-    e.preventDefault();
-    mgr.closeActive();
-    updateInfo();
-  } else if (e.key === "b") {
-    e.preventDefault();
-    toggleSidebar();
-  } else if (e.key === "d") {
-    e.preventDefault();
-    status(mgr.toggleSplit() ? "split: two panes" : "single pane");
-  } else if (e.key === "Enter") {
-    // ⌘↵ swaps the panes / cycles focus in split (handy without the mouse).
-    if (mgr.isSplit) {
-      e.preventDefault();
-      mgr.cyclePane();
-    }
-  } else if (e.key === "ArrowUp") {
-    e.preventDefault();
-    mgr.jumpPrompt(-1);
-  } else if (e.key === "ArrowDown") {
-    e.preventDefault();
-    mgr.jumpPrompt(1);
-  } else if (e.key >= "1" && e.key <= "9") {
-    e.preventDefault();
-    mgr.activateIndex(Number(e.key) - 1);
+  if (e.key !== "Escape" || !pasteModal.classList.contains("hidden")) return;
+  const open = [...document.querySelectorAll<HTMLElement>(".modal:not(.hidden)")].pop();
+  const closeId = open ? modalCloseId(open.id) : null;
+  const btn = closeId ? document.getElementById(closeId) : null;
+  if (!btn) return;
+  e.preventDefault();
+  btn.click();
+  mgr.active?.focus();
+});
+
+document.addEventListener("keydown", (e) => {
+  const sc = shortcutFor(e, IS_MAC);
+  if (!sc) return;
+  // ⌘↵ only means something in split; otherwise leave Enter alone.
+  if (sc === "cyclePane" && !mgr.isSplit) return;
+  e.preventDefault();
+  switch (sc) {
+    case "find":
+      return openSearch();
+    case "zoomIn":
+      return mgr.setFontSize(setGlobalFontSize(currentFontSize() + 1));
+    case "zoomOut":
+      return mgr.setFontSize(setGlobalFontSize(currentFontSize() - 1));
+    case "zoomReset":
+      return mgr.setFontSize(setGlobalFontSize(13));
+    case "palette":
+      return openPalette();
+    case "newTab":
+      return openLocal();
+    case "closeTab":
+      return mgr.closeActive();
+    case "sidebar":
+      return toggleSidebar();
+    case "split":
+      return status(mgr.toggleSplit() ? "split: two panes" : "single pane");
+    case "cyclePane":
+      return mgr.cyclePane();
+    case "promptUp":
+      return mgr.jumpPrompt(-1);
+    case "promptDown":
+      return mgr.jumpPrompt(1);
+    default:
+      return mgr.activateIndex(Number(sc.slice(3)) - 1);
   }
 });
 
@@ -662,6 +663,7 @@ initTriggers({
 // Persist the open tabs + layout (debounced) so the next launch restores them.
 let wsTimer: ReturnType<typeof setTimeout> | undefined;
 mgr.onChange = () => {
+  updateInfo(); // tab count etc. — closing a background tab changes no active tab
   clearTimeout(wsTimer);
   wsTimer = setTimeout(() => {
     void invoke("blob_save", { key: "workspace", data: JSON.stringify(mgr.snapshot()) });

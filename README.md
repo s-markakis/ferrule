@@ -1,53 +1,98 @@
-# ferrule
+<h1 align="center"><img src="docs/media/banner.png" alt="ferrule: the terminal that knows what device it is talking to" width="100%"></h1>
+<p align="center"><em>Console it. Broadcast it. Prove it.</em><br/>
+A network engineer's terminal: SSH, serial, Telnet and local shells in one window that knows what device it is talking to.</p>
 
-A network engineer's terminal — local shells, SSH, and **serial console** in one
-window, with a session tree, broadcast-to-many, and device awareness
-(MikroTik/Cisco/UniFi). The front-end to the [`netssh`] broker; the human
-counterpart to the AI-drivable path.
+<p align="center">
+<a href="https://github.com/s-markakis/ferrule/actions/workflows/ci.yml"><img src="https://github.com/s-markakis/ferrule/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<img src="https://img.shields.io/badge/version-0.2.0-black" alt="Version 0.2.0">
+<img src="https://img.shields.io/badge/desktop-mac%20%7C%20linux%20%7C%20win-black" alt="Desktop">
+<img src="https://img.shields.io/badge/tests-123%20frontend%20%2B%2067%20rust-brightgreen" alt="Tests">
+<img src="https://img.shields.io/badge/Tauri%202-Rust%20%2B%20TypeScript-c63d1f" alt="Tauri 2, Rust and TypeScript">
+</p>
+
+<p align="center"><img src="docs/media/hero.png" alt="ferrule: three device tabs, the session tree, and a Cisco router's output under a live-device banner" width="920"></p>
 
 > *A ferrule is the metal sleeve crimped onto the end of a console cable.*
 
-## Status
+## At a glance
 
-**Steps 1–4: three transports, tabs, and a saved-session tree.** A Tauri 2
-window hosting xterm.js. Every session sits behind a `Transport` trait: local
-shell and SSH run as a command under a PTY (SSH = the **system `ssh` binary**, so
-ferrule inherits everything OpenSSH does — legacy kex/ciphers, `known_hosts`,
-keys, ssh-agent, `ProxyJump`, `ssh_config` — for almost no code); serial is a
-direct port stream. The backend keeps an id-keyed map of live sessions and tags
-output events with the tab id, so the UI runs **many concurrent tabs**, with
-**broadcast input** (type once → every selected tab). A sidebar holds a
-**persisted session tree** (click to open; + to save the active tab; right-click
-for options; grouped by folder) and the **qsafe credential vault**. **New session**
-opens one form for every transport; **quick connect** takes `user@host` directly.
+| | |
+|---|---|
+| ![New session dialog](docs/media/new-session.png) | ![Broadcast bar over two selected tabs](docs/media/broadcast.png) |
+| **Connect**: one form for SSH, Telnet, raw TCP, serial and local shells, with jump hosts and a switch for old gear. | **Broadcast**: one line to every selected tab, or one device at a time, stopping at the first that rejects it. |
+| ![Config diff](docs/media/diff.png) | ![SFTP browser](docs/media/sftp.png) |
+| **Prove the change**: capture the config before and after, and see only what really changed. | **Move files**: SFTP over the connection the tab already has, with no second login. |
+| ![Command palette](docs/media/palette.png) | ![Dark theme](docs/media/dark.png) |
+| **Find anything**: <kbd>⌘K</kbd> reaches every action, open tab and saved session. | **Light or dark**: the same palette in both, readable in a rack room or a meeting. |
 
-## Stack
+**What makes it different**
 
-- **Shell / window:** [Tauri 2](https://tauri.app) (Rust) — native window, no Electron.
-- **Rendering:** [xterm.js](https://xtermjs.org) + WebGL addon — the VT emulator VS Code ships.
-- **Backend transports:** `portable-pty` runs the local shell *and* the system `ssh` binary; `serialport` (serial) is next. `russh` is deferred — it only earns its keep for the headless/programmatic path (`netssh`), not the human terminal.
-- **Frontend:** Vite + TypeScript, no framework (vanilla, like `noctis-wifi-planner`).
+- **It knows the device.** Cisco IOS and MikroTik RouterOS are recognised from their prompt, which drives the live-device banner, config capture and error detection.
+- **It uses your OpenSSH.** SSH tabs run the system `ssh`, so your keys, agent, `known_hosts`, `ProxyJump` and `ssh_config` just work.
+- **It slows you down where it matters.** Multi-line pastes wait for confirmation, production tabs are coloured, and a bad broadcast stops at the first device.
+- **It keeps evidence.** Logs, recordings and config snapshots are owner-only, hashed, and can be sealed to the vault's key.
 
-The frontend never learns what is behind a session: every transport implements
-the same byte-pipe contract — `pty://data` events out, `pty_write` / `pty_resize`
-commands in.
+---
 
-## Build & run
+## Table of contents
 
-Prerequisites: Rust (stable), Node ≥ 20, Xcode command-line tools.
+1. [What is ferrule?](#what-is-ferrule)
+2. [Install](#install)
+3. [Tutorial 1: Connect to a device](#tutorial-1-connect-to-a-device)
+4. [Tutorial 2: Change several devices safely](#tutorial-2-change-several-devices-safely)
+5. [Tutorial 3: Prove a config change](#tutorial-3-prove-a-config-change)
+6. [Feature reference](#feature-reference)
+7. [Keyboard shortcuts](#keyboard-shortcuts)
+8. [How it works (architecture)](#how-it-works-architecture)
+9. [AI access: netssh, copilot, Claude Code](#ai-access-netssh-copilot-claude-code)
+10. [Credential vault](#credential-vault)
+11. [Safe defaults and authorized use](#safe-defaults-and-authorized-use)
+12. [Tests](#tests)
+13. [Project layout](#project-layout)
+14. [Releasing](#releasing-macos)
+
+---
+
+## What is ferrule?
+
+ferrule is a desktop terminal for people who look after network gear. It keeps
+your devices in a **session tree**, opens each one in a **tab**, and adds what a
+general terminal lacks: serial consoles with Break and XMODEM, broadcast with a
+stop on error, config capture and diff, and an encrypted credential vault.
+
+It is the human counterpart to [`netssh`], the SSH broker that AI agents drive.
+
+| | macOS | Linux | Windows |
+|---|---|---|---|
+| Terminal, SSH, serial, tabs, broadcast, logging, macros, triggers | ✅ | ✅ | ✅ |
+| Agent access and netssh console (Unix sockets) | ✅ | ✅ | not available |
+| Credential vault (`qsafe`) | ✅ | ✅ | not available |
+
+macOS is the primary target and the one tested by hand.
+
+---
+
+## Install
+
+ferrule is built from source; there are no public downloads yet. You need Rust
+(stable), Node 20 or newer, and on macOS the Xcode command-line tools.
 
 ```sh
-npm install            # frontend deps + the Tauri CLI (project-local)
-npm run tauri dev      # launches the window with hot-reloaded frontend
+git clone https://github.com/s-markakis/ferrule
+cd ferrule
+npm install
+npm run tauri build    # the .app and .dmg land in bundle/ under the Rust target directory
+npm run tauri dev      # or: run it with a hot-reloaded frontend
 ```
 
-Release bundle:
+`.cargo/config.toml` is not in git. If the repo lives on an exFAT volume, create
+one that points `target-dir` at an APFS path: exFAT can't store the symlinks
+inside a macOS `.app` bundle.
 
-```sh
-npm run tauri build    # macOS: .app + .dmg under target/release/bundle/
-```
+The vault needs `qsafe` on the machine; everything else works without it.
 
-### Platforms
+<details>
+<summary><strong>Linux and Windows builds</strong></summary>
 
 macOS is the primary target. Linux and Windows build from the same tree:
 
@@ -65,140 +110,118 @@ the **build-installers** workflow (manual, `workflow_dispatch`) produces the
 Linux/Windows installers as private workflow artifacts to test before any public
 release.
 
-## Keyboard & palette
+</details>
 
-- **⌘K** — command palette: every action (connect, panels, toggles, vault,
-  switch tab, open a saved session) fuzzy-filtered from one place.
-- **⌘T** new local tab · **⌘W** close tab · **⌘1–9** switch tab · **⌘B** toggle
-  sidebar · **⌘F** scrollback search · **⌘ +/−/0** font zoom.
-- **⌘D** split into two panes (active + another tab, side by side); **⌘↵** moves
-  focus to the other pane; the active pane carries a top accent bar.
-- **⌘↑ / ⌘↓** jump to the previous / next device prompt in the scrollback.
-- Tabs: drag to reorder, double-click to rename. Sidebar: drag edge to resize.
-- Everything is in the **Session**, **Tools** and **Settings** menus as well as the
-  palette. The toolbar repeats the common ones (broadcast, log, record, split,
-  find); a narrow window drops those shortcuts first and floats the sidebar over
-  the terminal, so nothing becomes unreachable. A bottom status bar shows the
-  message, tab count, device and broadcast state.
+---
 
-## Tests
+## Tutorial 1: Connect to a device
 
-```sh
-./run-tests.sh      # tsc + vitest + layout + cargo test, one GREEN/FAIL line
-node scripts/layout-check.mjs   # just the layout: clipped controls, fonts, menu focus, six window sizes
-npm test            # vitest only
+> Goal: a saved session you can open with one click.
+
+1. **Try it quickly.** Type `admin@192.168.88.1` in **Quick connect** and press
+   <kbd>Return</kbd>. `telnet://host` and `tcp://host:port` work there too.
+2. **Or fill in the form.** **New session** covers every transport. For SSH, add a
+   **jump host** if the device sits behind a bastion, and tick **Allow legacy
+   algorithms** for gear that only speaks old key exchange.
+3. **Say what it is.** Set **Environment** to prod, staging or lab. The tab and
+   the pane carry that colour from then on.
+4. **Keep it.** Tick **Save to sidebar** and give it a folder; `Hotel/Core` nests.
+5. **Check the banner.** Once the prompt is recognised, the tab shows `IOS` or
+   `ROS` and a **Live device** bar appears. Config capture needs that.
+
+On a **serial** console, pick the port and speed in the same form. On macOS that
+is the `/dev/cu.*` device.
+
+---
+
+## Tutorial 2: Change several devices safely
+
+> Goal: send one line to many devices without repeating a mistake on all of them.
+
+1. Open a tab per device and turn on **Broadcast** in the toolbar.
+2. Click the broadcast icon on each tab that should take part. Selected tabs are
+   outlined in red.
+3. Type the line in the broadcast bar and choose how to send it:
+
+| Key | What happens |
+|---|---|
+| <kbd>Return</kbd> | Every selected tab gets the line at once. |
+| <kbd>⇧</kbd> <kbd>Return</kbd> | One device at a time. The next gets it only after the previous returns to a prompt without an error. |
+
+```text
+rolling send stopped at 192.0.2.10 (1/2): bad command name nosuchcommand (line 1 column 2) — 1 not sent
 ```
 
-Rust (`cargo test`) covers the backend logic that has no window in it: the ssh
-argv builder (validation, `--`, multiplexing options), the auto-login prompt
-matcher, the agent control dispatch (off / shared / read-only / prod-confirm /
-audit), tunnel specs, SFTP quoting and `ls -l` parsing, vault parsing, the
-copilot loopback check, base64, and the sessions/snippets TOML round-trips. One
-test drives the real `qsafe` binary (vault save/unlock, evidence seal/unseal)
-and skips itself where qsafe isn't installed. The frontend (`vitest`) covers the
-pure modules: prompt detection, keyword highlighting, the wire decoding and
-auto-reconnect policy, and the type/target/newline helpers. DOM/Tauri/xterm-bound
-code (manager, session, transports) is exercised by running the app.
-
-**Smoke test** — `scripts/smoke.py` launches the real app against a throwaway
-home directory with a stand-in shell and a fake telnet server. Both ask the
-terminal a question; an answer can only arrive if bytes went backend → webview
-→ xterm.js → backend → transport, so it catches what unit tests can't (a broken
-CSP, a renamed IPC payload, a webview that never renders). It also checks the
-control socket is off by default and the config dir is owner-only.
-
-```sh
-npm run tauri build -- --debug --no-bundle
-python3 scripts/smoke.py src-tauri/target/debug/ferrule    # a window flashes up
+```mermaid
+flowchart LR
+    A["Line in the<br/>broadcast bar"] --> B["Send to<br/>next device"]
+    B --> C{"Prompt back,<br/>no error?"}
+    C -- yes --> D{"More<br/>devices?"}
+    D -- yes --> B
+    D -- no --> E["All accepted"]
+    C -- no --> F["Stop: the rest<br/>never receive it"]
 ```
 
-CI runs it headless (`xvfb-run`), plus `cargo fmt --check` and `cargo clippy -D warnings`; a
-weekly `audit` workflow runs `npm audit`, `cargo audit`, and a Windows clippy
-pass so the Windows `cfg` branches get compiled.
+A **trigger** with the *Stop broadcast* action does the same for output you
+describe with a regex.
 
-### exFAT note
+---
 
-If this repo lives on an exFAT volume (e.g. PandorasBox), the Rust `target/` is
-redirected to local APFS via `.cargo/config.toml` — exFAT can't store the
-symlinks inside a macOS `.app` bundle. `node_modules/` stays in-tree and installs
-fine, just slower. Edit the `target-dir` path for your checkout.
+## Tutorial 3: Prove a config change
 
-## Roadmap
+> Goal: a before/after diff that shows the change and nothing else.
 
-1. ✅ Local PTY loop
-2. ✅ SSH transport — system `ssh` under a PTY; auth/host-key prompts handled
-   interactively by ssh itself; `legacy` toggle for old gear
-3. ✅ Serial transport — `serialport` crate; enumerate ports (`cu.*` on macOS,
-   `tty.*` filtered out), baud picker, 8N1/no-flow default with parity/data/stop/
-   flow overrides plumbed in the backend
-4. ✅ Tabs (id-keyed sessions) + persisted session tree — TOML in the app
-   config dir, one level of folders, **no secrets stored** (host/user/port only)
-5. ✅ Credential vault — **qsafe-backed** (dedicated PQ keypair in the config
-   dir); unlock once per app session, secrets held in memory only; auto-login by
-   injecting the stored password at ssh's prompt via the PTY
-6. ✅ Broadcast input — a `cast` toggle; per-tab membership dots; typing in a
-   member tab fans out to the whole group (red inset border while active)
-7. ✅ Per-session logging (backend tee → 0700 logs dir, per-tab ● indicator) +
-   keyword highlighting (opt-in SGR injection: errors red, warnings yellow,
-   up/ok green)
-8. ✅ Device awareness — prompt detection (Cisco IOS incl. config mode,
-   MikroTik RouterOS, shell → per-tab badge + live-device banner); **paste-guard**
-   that holds a multi-line paste for confirmation (showing line count, target
-   count when broadcasting, and device), on by default
-9. ✅ SFTP panel (list/navigate/download/upload via the system `sftp`, key/agent
-   auth; drag-&-drop upload) · ✅ netssh/golem bridge — shared-session console
-   pane + local-model copilot (explain/suggest/fix/generate-config); see below
+1. On the device's tab, press <kbd>⌘K</kbd> and run **Change window: capture BEFORE config**.
+2. Make the change.
+3. Run **Change window: capture AFTER config + diff**.
 
-### Beyond the roadmap
+![Config diff](docs/media/diff.png)
 
-- **Jump host / bastion** — a `jump` field (and per-saved-session) maps to ssh's
-  `-J` ProxyJump; comma-separate for multiple hops. The common real-network case
-  (everything behind a bastion) without hand-editing `ssh_config`.
-- **Tunnels (`⌘K → tunnels`)** — local (`-L`), remote (`-R`) and dynamic SOCKS
-  (`-D`) port-forwards that ride the active SSH tab's connection, run as tracked
-  headless `ssh -N` children (key/agent auth, `ExitOnForwardFailure`). A pivot
-  aid for authorized engagements; close from the same panel.
-- **Config snapshots + diff** — snapshot a device tab's scrollback (run
-  `show run` / `/export` first, or via a macro) to the 0700 `configs/` dir, then
-  diff any two snapshots line by line (pick A then B). Reuses device-awareness
-  and the evidence store.
-- **Prompt jump (⌘↑ / ⌘↓)** — jump the scrollback to the previous / next device
-  prompt, using the same prompt detection that drives the device badge.
-- **Environment colour cue** — tag a saved session prod / lab / staging; the pane
-  gets a coloured top bar and the tab a matching underline, so you can see at a
-  glance whether you're typing into production.
-- **Workspace restore** — the open tabs and the split layout are persisted on
-  change and restored on next launch (local shells respawn, ssh/serial
-  reconnect). Close with nothing open → a fresh local shell.
-- **Macros (expect/send)** — scripted login/config sequences: one step per line,
-  `command  @@ expect-regex`. Each step sends, then gates the next on the
-  device echoing its pattern (15s timeout, aborts on a wrong prompt). Scoped to
-  a device, persisted, run against the active tab. The deterministic automation
-  the copilot doesn't give you.
-- **Triggers** — a regex on output lines that *acts*: `alert` surfaces a notice,
-  `stopcast` halts an active broadcast the moment one target errors, so a bad
-  config push can't fan out to the whole group.
-- **Logs & casts browser** — view a log's tail, reveal a file in Finder, or copy
-  the `asciinema play` command, without leaving the app (⌘K → "logs & casts").
-- **Auto-reconnect** (opt-in, ⌘K) — re-spawns a dropped ssh/serial tab with
-  linear backoff (capped at 5 tries, reset once bytes flow). Paired with ssh
-  keepalive (`ServerAliveInterval=30`), a silently-dropped link comes back on
-  its own; a local shell's exit is always left alone.
-- **Reconnect** a dead tab (⟳) — re-spawns the same spec under its id, reusing
-  the terminal.
-- **Scrollback search** (⌘F), **font zoom** (⌘ +/−/0, persisted), **copy-on-select**
-  and **right-click paste**, **window title** = active tab.
-- **Vault secrets** held as `Zeroizing` — wiped from memory on lock/drop.
-- **asciinema recording** (`⏺ rec`) → replayable `.cast` in a 0700 `casts/` dir —
-  engagement evidence (`asciinema play` / `agg` to gif).
-- **Command snippets** (`snip`) scoped to the active device, sent via the
-  guarded paste path; persisted as TOML.
-- **Auto-log** flag per saved session (the ● on a tree row).
-- **Dedicated broadcast input bar** — type once, ↵ sends to the whole group,
-  without typing into a live terminal.
-- **Light/dark theme** matching the NOCTIS site, with a light-tuned ANSI palette.
+⌘K → *Change window: capture BEFORE config* runs the right command for the
+device (`terminal length 0` + `show running-config` on IOS, `/export` on
+RouterOS), waits for the prompt, and saves a `<host>-<time>-before.txt`
+snapshot. Make the change, then *capture AFTER config + diff*: it captures
+again and opens the diff against the latest BEFORE for that host. Lines that
+change on every capture (timestamps, byte counts, `ntp clock-period`) are kept
+in the snapshot but ignored in the diff. It needs a recognised prompt, and
+refuses in config mode.
 
-### Legacy SSH (the step-2 risk, now resolved)
+RouterOS wraps `/export` to the width of the terminal. The snapshot keeps the
+text as sent; the diff undoes the wrapping, so resizing the window between the
+two captures doesn't show up as a change.
+
+---
+
+## Feature reference
+
+<details open>
+<summary><strong>Sessions and tabs</strong></summary>
+
+- Folders nest with `/` (`villa/core`); ▶ on a folder opens everything in it.
+- The filter box narrows the tree by name, host or folder.
+- ⌘K → *Sessions: import hosts from ~/.ssh/config* adds the concrete `Host`
+  aliases under an `ssh_config` folder. They connect to the **alias**, so
+  OpenSSH applies its own HostName / User / Port / ProxyJump / IdentityFile.
+  `Include`d files are not followed.
+- **Tabs**: drag to reorder, double-click to rename, ⟳ to reconnect a closed one.
+- **Split**: two sessions side by side.
+- **Workspace restore**: open tabs and the split come back at the next launch.
+- **Auto-reconnect** (opt-in, *Settings → Reconnect dropped sessions*): up to 5 tries
+  with growing delays, never after a clean logout.
+
+</details>
+
+<details>
+<summary><strong>SSH, jump hosts and old gear</strong></summary>
+
+Host, user and jump strings come from the New session dialog, the quick connect field, `sessions.toml` and the
+restored workspace — files that can be imported or hand-edited. `sshargs.rs` is
+the one place they become argv for ssh, sftp and tunnels: hosts are
+allowlisted, nothing may begin with `-` or carry whitespace, and the destination
+always follows `--`, so a host such as `-oProxyCommand=…` is rejected instead of
+being parsed as an option.
+
+**Jump hosts** map to ssh's `-J`; separate several with commas.
 
 Old network gear negotiates legacy SSH (`diffie-hellman-group1-sha1`, `aes-cbc`,
 `ssh-rsa` host keys). Running the system `ssh` binary resolves this: the `legacy`
@@ -208,9 +231,49 @@ pubkey algorithms to OpenSSH's modern defaults. Verified against OpenSSH 10.3p1
 it, and one unknown token makes the whole option fatal (`Bad key types`), which
 would break every legacy connect. A DSA-only host needs an older `ssh` binary.
 
-## SFTP
+</details>
 
-The `sftp` button opens a file browser for the active SSH tab: navigate the
+<details>
+<summary><strong>Serial, Telnet and raw TCP</strong></summary>
+
+- **Framing and flow control** are set in *New session → Serial*: `8N1` / `7E1` / `8N2`
+  style, and none / RTS-CTS / XON-XOFF. They are saved with the session.
+- **Break** — ⌘K → *Serial: send Break* (≈300 ms). This is how you interrupt a
+  boot to reach Cisco ROMMON for password recovery.
+- **File send** — ⌘K → *Send file to device (XMODEM / YMODEM)…*. XMODEM
+  (128-byte, CRC or checksum as the device asks), XMODEM-1K and YMODEM. Start
+  the receive on the device first (ROMMON: `xmodem -c flash:image.bin`), then
+  send; the terminal is handed back when it finishes or is cancelled. Works on
+  serial and raw-TCP tabs. Send only — pulling files off a device has better
+  routes.
+- **macOS**: use the `/dev/cu.*` device for outgoing connections, not `/dev/tty.*` (the latter
+blocks on carrier-detect).
+
+Type `telnet://host[:port]` or `tcp://host:port` in the target field. Telnet
+negotiates echo, window size and terminal type and refuses everything else;
+`tcp://` is a transparent socket, for terminal servers that expose a console
+port. **Both are cleartext** — everything typed, passwords included, is readable
+on the wire — so they exist for lab and legacy gear, and the vault never
+auto-fills a login on them.
+
+</details>
+
+<details>
+<summary><strong>Broadcast</strong></summary>
+
+In the broadcast bar, ↵ sends the line to every selected tab at once; **⇧↵
+sends it one device at a time**. Each device has to come back to a prompt
+without rejecting the line (`% Invalid input`, `bad command name`, …) before
+the next one receives it, so a bad command stops at the first device instead of
+landing on all of them. The status bar reports where it stopped and how many
+were not sent. A device whose prompt isn't recognised stops the roll.
+
+</details>
+
+<details>
+<summary><strong>SFTP and tunnels</strong></summary>
+
+*Session → Browse files (SFTP)…* opens a file browser for the active SSH tab: navigate the
 remote tree, download a file to a local directory, or upload a local file to the
 current remote directory. It shells out to the system `sftp` in batch mode.
 
@@ -228,67 +291,96 @@ A **tunnel** opened from a tab is added to that tab's connection (`ssh -O
 forward`) and removed with `-O cancel`; it ends when the tab does. Without a
 live socket it is a standalone headless `ssh -N` (key/agent auth only).
 
-## Serial console
+*Tools → Tunnels…* opens local (`-L`), remote (`-R`) and SOCKS (`-D`) forwards.
 
-- **Framing and flow control** are set in *New session → Serial*: `8N1` / `7E1` / `8N2`
-  style, and none / RTS-CTS / XON-XOFF. They are saved with the session.
-- **Break** — ⌘K → *Serial: send Break* (≈300 ms). This is how you interrupt a
-  boot to reach Cisco ROMMON for password recovery.
-- **File send** — ⌘K → *Send file to device (XMODEM / YMODEM)…*. XMODEM
-  (128-byte, CRC or checksum as the device asks), XMODEM-1K and YMODEM. Start
-  the receive on the device first (ROMMON: `xmodem -c flash:image.bin`), then
-  send; the terminal is handed back when it finishes or is cancelled. Works on
-  serial and raw-TCP tabs. Send only — pulling files off a device has better
-  routes.
+</details>
 
-## Telnet and raw TCP
+<details>
+<summary><strong>Automation: macros, triggers, snippets</strong></summary>
 
-Type `telnet://host[:port]` or `tcp://host:port` in the target field. Telnet
-negotiates echo, window size and terminal type and refuses everything else;
-`tcp://` is a transparent socket, for terminal servers that expose a console
-port. **Both are cleartext** — everything typed, passwords included, is readable
-on the wire — so they exist for lab and legacy gear, and the vault never
-auto-fills a login on them.
+- **Macros**: scripted sequences, one step per line, `command  @@ expect-regex`. Each
+  step waits for the device to print its pattern (15 s) and a wrong prompt aborts the run.
+- **Triggers**: a regex on output lines that acts. *Alert* shows a notice; *Stop
+  broadcast* halts a broadcast the moment one target errors.
+- **Snippets**: saved commands scoped to the active device type, sent through the
+  paste-guard.
 
-## Change window
+</details>
 
-⌘K → *Change window: capture BEFORE config* runs the right command for the
-device (`terminal length 0` + `show running-config` on IOS, `/export` on
-RouterOS), waits for the prompt, and saves a `<host>-<time>-before.txt`
-snapshot. Make the change, then *capture AFTER config + diff*: it captures
-again and opens the diff against the latest BEFORE for that host. Lines that
-change on every capture (timestamps, byte counts, `ntp clock-period`) are kept
-in the snapshot but ignored in the diff. It needs a recognised prompt, and
-refuses in config mode.
+<details>
+<summary><strong>Logs, recordings and snapshots</strong></summary>
 
-## Rolling broadcast
+- **Session logs**: raw bytes, or plain text with a UTC timestamp per line. A saved
+  session can start logging by itself.
+- **Recordings**: asciinema `.cast` files; replay with `asciinema play`.
+- **Config snapshots**: diff any two, line by line.
+- **Logs & recordings…** in the Tools menu views, reveals and replays them.
+- Files are created owner-only and hashed; see
+  [Safe defaults](#safe-defaults-and-authorized-use) for sealing and folders.
 
-In the broadcast bar, ↵ sends the line to every selected tab at once; **⇧↵
-sends it one device at a time**. Each device has to come back to a prompt
-without rejecting the line (`% Invalid input`, `bad command name`, …) before
-the next one receives it, so a bad command stops at the first device instead of
-landing on all of them. The status bar reports where it stopped and how many
-were not sent. A device whose prompt isn't recognised stops the roll.
+</details>
 
-## Session tree
+---
 
-- Folders nest with `/` (`villa/core`); ▶ on a folder opens everything in it.
-- The filter box narrows the tree by name, host or folder.
-- ⌘K → *Sessions: import hosts from ~/.ssh/config* adds the concrete `Host`
-  aliases under an `ssh_config` folder. They connect to the **alias**, so
-  OpenSSH applies its own HostName / User / Port / ProxyJump / IdentityFile.
-  `Include`d files are not followed.
+## Keyboard shortcuts
 
-## How targets reach OpenSSH
+Shown for macOS. On Linux and Windows use <kbd>Ctrl</kbd> <kbd>Shift</kbd> in
+place of <kbd>⌘</kbd>.
 
-Host, user and jump strings come from the New session dialog, the quick connect field, `sessions.toml` and the
-restored workspace — files that can be imported or hand-edited. `sshargs.rs` is
-the one place they become argv for ssh, sftp and tunnels: hosts are
-allowlisted, nothing may begin with `-` or carry whitespace, and the destination
-always follows `--`, so a host such as `-oProxyCommand=…` is rejected instead of
-being parsed as an option.
+| Key | Action |
+|---|---|
+| <kbd>⌘K</kbd> | Command palette |
+| <kbd>⌘T</kbd> / <kbd>⌘W</kbd> | New local tab / close tab |
+| <kbd>⌘1</kbd> to <kbd>⌘9</kbd> | Switch tab |
+| <kbd>⌘F</kbd> | Search the scrollback |
+| <kbd>⌘↑</kbd> / <kbd>⌘↓</kbd> | Previous / next device prompt |
+| <kbd>⌘D</kbd> / <kbd>⌘↵</kbd> | Split / focus the other pane |
+| <kbd>⌘B</kbd> | Show or hide the sidebar |
+| <kbd>⌘+</kbd> / <kbd>⌘−</kbd> / <kbd>⌘0</kbd> | Terminal font size |
 
-## netssh / golem bridge
+Everything is also in the **Session**, **Tools** and **Settings** menus. A narrow
+window drops the toolbar shortcuts first and floats the sidebar over the terminal,
+so nothing becomes unreachable. While a dialog is open, shortcuts and typing stay
+in it.
+
+---
+
+## How it works (architecture)
+
+```mermaid
+flowchart LR
+    subgraph UI["Webview: TypeScript, xterm.js"]
+        T["Tabs, tree, dialogs"]
+    end
+    subgraph RS["Backend: Rust, Tauri 2"]
+        R["Session map"]
+        V["qsafe vault"]
+        C["Control socket"]
+    end
+    T -- "pty_write, pty_resize" --> R
+    R -- "pty://data, pty://exit" --> T
+    R --> P["Local shell and<br/>system ssh, in a PTY"]
+    R --> S["Serial port"]
+    R --> N["Telnet, raw TCP"]
+    V -. "types a stored password<br/>at ssh's prompt" .-> P
+    A["Claude Code, over MCP"] -. "off by default" .-> C
+    C -.-> R
+```
+
+- **Every transport is a byte pipe.** Sessions implement one `Transport` trait, so
+  the frontend never learns what is behind a tab.
+- **SSH is the system `ssh` binary** in a PTY. Prompts, host keys and agents are
+  OpenSSH's own.
+- **No framework in the UI**: Vite, TypeScript and [xterm.js](https://xtermjs.org)
+  with its WebGL renderer, in a [Tauri 2](https://tauri.app) window.
+
+---
+
+## AI access: netssh, copilot, Claude Code
+
+All three are optional. Agent access is off at every launch.
+
+### netssh console and copilot
 
 ferrule is the human front-end; [`netssh`] is the AI-drivable SSH broker whose
 background daemon holds live device sessions, and `golem` is the local agent
@@ -297,13 +389,13 @@ that drives them through netssh's MCP server. ferrule's backend speaks the
 session is shared: what golem opens and drives, you can watch and drive here,
 and vice versa.
 
-**Built (increment 1):** a **netssh console pane** (Tools → *netssh console*) —
+The **netssh console pane** (Tools → *netssh console*) 
 lists the daemon's live sessions (`sessions`), and runs a command against the
 selected one (`run`), showing cleaned output. It's command-oriented (not a raw
 PTY), so it's a console, not an xterm tab. Socket path: `$NETSSH_SOCK`, else
 `$XDG_STATE_HOME/netssh/d.sock`, else `~/.local/state/netssh/d.sock`.
 
-**Copilot (`ai` button):** a local-model copilot — explain / suggest-next /
+**Copilot** (*Tools → Copilot*): a local-model copilot — explain / suggest-next /
 diagnose-fix / generate-config — over the active tab's output (selection, else
 recent scrollback) and detected device. It calls the *same* OpenAI-compatible
 endpoint golem uses, honouring `GOLEM_BASE_URL` / `GOLEM_MODEL` /
@@ -311,10 +403,7 @@ endpoint golem uses, honouring `GOLEM_BASE_URL` / `GOLEM_MODEL` /
 default), so the model never leaves the box. A generated config's code block
 goes back to the terminal through the paste-guard with one click.
 
-**Next:** answer `awaiting_input` confirmations (`send_raw`) from the console
-pane; snapshot / config-diff.
-
-## Give Claude Code access to the sessions
+### Give Claude Code access to the sessions
 
 The reverse direction: expose ferrule's own live tabs so **Claude Code** can see
 and drive them. ferrule's backend serves a 0600 Unix **control socket**
@@ -325,7 +414,7 @@ tools: `list_sessions`, `read_session` (recent output, ANSI stripped by default)
 `send_keys`.
 
 ```sh
-claude mcp add ferrule -- python3 /Volumes/PandorasBox/code/tools/ferrule/mcp/ferrule_mcp.py
+claude mcp add ferrule -- python3 /path/to/ferrule/mcp/ferrule_mcp.py
 ```
 
 ferrule must be running (it creates the socket on launch). **Agent access is off
@@ -344,10 +433,7 @@ What the agent reads is device output, i.e. untrusted text that can try to
 steer it; the scoping above is what limits the damage. Authorized use only: this
 drives live device sessions.
 
-### macOS serial gotcha
-
-Use the `/dev/cu.*` device for outgoing connections, not `/dev/tty.*` (the latter
-blocks on carrier-detect).
+---
 
 ## Credential vault
 
@@ -390,7 +476,9 @@ public key.
 - In-memory secrets are held as `Zeroizing` (the `zeroize` crate) — wiped from
   memory on lock or drop, not left for a core dump to recover.
 
-## Safe defaults & authorized use
+---
+
+## Safe defaults and authorized use
 
 ferrule is operator tooling for **authorized** network administration and
 penetration testing of devices you own or have written permission to access.
@@ -425,6 +513,69 @@ penetration testing of devices you own or have written permission to access.
 - The paste-guard holds any multi-line paste for confirmation before it reaches
   a session — the worst case being a config block fanned out to a broadcast
   group of live routers. On by default; single-line pastes always pass through.
+
+---
+
+## Tests
+
+```sh
+./run-tests.sh      # tsc + vitest + layout + cargo test, one GREEN/FAIL line
+node scripts/layout-check.mjs   # just the layout: clipped controls, fonts, menu focus, six window sizes
+npm test            # vitest only
+```
+
+Rust (`cargo test`) covers the backend logic that has no window in it: the ssh
+argv builder (validation, `--`, multiplexing options), the auto-login prompt
+matcher, the agent control dispatch (off / shared / read-only / prod-confirm /
+audit), tunnel specs, SFTP quoting and `ls -l` parsing, vault parsing, the
+copilot loopback check, base64, and the sessions/snippets TOML round-trips. One
+test drives the real `qsafe` binary (vault save/unlock, evidence seal/unseal)
+and skips itself where qsafe isn't installed. The frontend (`vitest`) covers the
+pure modules: prompt detection, keyword highlighting, the wire decoding and
+auto-reconnect policy, and the type/target/newline helpers. DOM/Tauri/xterm-bound
+code (manager, session, transports) is exercised by running the app.
+
+**Smoke test** — `scripts/smoke.py` launches the real app against a throwaway
+home directory with a stand-in shell and a fake telnet server. Both ask the
+terminal a question; an answer can only arrive if bytes went backend → webview
+→ xterm.js → backend → transport, so it catches what unit tests can't (a broken
+CSP, a renamed IPC payload, a webview that never renders). It also checks the
+control socket is off by default and the config dir is owner-only.
+
+```sh
+npm run tauri build -- --debug --no-bundle
+python3 scripts/smoke.py src-tauri/target/debug/ferrule    # a window flashes up
+```
+
+CI runs it headless (`xvfb-run`), plus `cargo fmt --check` and `cargo clippy -D warnings`; a
+weekly `audit` workflow runs `npm audit`, `cargo audit`, and a Windows clippy
+pass so the Windows `cfg` branches get compiled.
+
+`node scripts/readme-media.mjs` regenerates the pictures in this file from the real
+UI and made-up devices.
+
+---
+
+## Project layout
+
+```text
+src/                  frontend
+  main.ts             wiring: toolbar, menus, dialogs, shortcuts
+  manager.ts          tabs, split, broadcast, reconnect
+  session.ts          one terminal and its session
+  detect.ts           device from prompt
+  capture.ts, diff.ts config capture and comparison
+src-tauri/src/        backend
+  transport.rs        the byte-pipe trait
+  pty.rs, serial.rs, tcp.rs, xmodem.rs
+  sshargs.rs          the one place a target becomes ssh arguments
+  vault.rs, evidence.rs
+  control.rs          socket for agent access
+mcp/                  MCP server that relays the control socket
+scripts/              layout check, smoke test, release, README pictures
+```
+
+---
 
 ## Releasing (macOS)
 

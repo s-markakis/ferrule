@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { latest } from "./focus";
 
 interface Entry {
   name: string;
@@ -54,15 +55,20 @@ function parent(p: string): string {
   return i === 0 ? "/" : trimmed.slice(0, i);
 }
 
+const listing = latest();
+
 async function refresh() {
   if (!target) return;
   ($("sftpPath") as HTMLInputElement).value = path;
   status("listing…");
+  const n = listing.begin();
   try {
     const entries = await invoke<Entry[]>("sftp_list", { req: target, path });
+    if (!listing.isCurrent(n)) return; // a newer listing (or a close) superseded this one
     renderList(entries);
     status(`${entries.length} items`);
   } catch (e) {
+    if (!listing.isCurrent(n)) return;
     renderList([]);
     status(`${e}`);
   }
@@ -149,6 +155,7 @@ export function openSftp(t: SftpTarget) {
 function close() {
   $("sftpModal").classList.add("hidden");
   target = null;
+  listing.invalidate();
 }
 
 async function uploadDropped(paths: string[]) {

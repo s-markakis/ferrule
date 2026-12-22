@@ -1,20 +1,18 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import caps from "../src-tauri/capabilities/default.json";
 
 // core:default only grants window getters; every window setter the frontend calls
 // needs its own core:window:allow-<kebab> grant, or Tauri rejects the call at runtime
 // (silently, from the user's view — setTitle went unnoticed this way).
-const src = join(__dirname);
-const caps = JSON.parse(
-  readFileSync(join(__dirname, "../src-tauri/capabilities/default.json"), "utf8"),
-) as { permissions: string[] };
+const sources = import.meta.glob<string>(["./*.ts", "!./*.test.ts"], {
+  query: "?raw",
+  import: "default",
+  eager: true,
+});
 
 function windowSetters(): string[] {
   const used = new Set<string>();
-  for (const f of readdirSync(src)) {
-    if (!f.endsWith(".ts") || f.endsWith(".test.ts")) continue;
-    const text = readFileSync(join(src, f), "utf8");
+  for (const text of Object.values(sources)) {
     for (const m of text.matchAll(/getCurrentWindow\(\)\s*\.\s*(set[A-Z]\w*)\(/g)) used.add(m[1]);
   }
   return [...used];

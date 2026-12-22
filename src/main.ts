@@ -672,7 +672,9 @@ mgr.lineHandler = (id, line) => {
 initTriggers({
   notify: (msg) => status(msg),
   stopBroadcast: () => {
-    if (mgr.isBroadcasting) castBtn.click();
+    if (!mgr.isBroadcasting) return false;
+    castBtn.click();
+    return true;
   },
 });
 

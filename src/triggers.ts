@@ -13,7 +13,7 @@ export interface Trigger {
 let triggers: Trigger[] = [];
 let compiled: { re: RegExp; t: Trigger }[] = [];
 let notify: (msg: string) => void = () => {};
-let stopBroadcast: () => void = () => {};
+let stopBroadcast: () => boolean = () => false; // true if a broadcast was running
 
 const $ = (id: string) => document.getElementById(id)!;
 const status = (m: string) => ($("trigStatus").textContent = m);
@@ -42,9 +42,15 @@ export function matchTriggers(line: string): Trigger[] {
 // Called by the manager for each complete output line of any session.
 export function runLine(label: string, line: string) {
   for (const t of matchTriggers(line)) {
-    if (t.action === "stopcast") stopBroadcast();
-    notify(`⚠ trigger /${t.pattern}/ @ ${label}${t.action === "stopcast" ? " — broadcast stopped" : ""}`);
+    const stopped = t.action === "stopcast" && stopBroadcast();
+    notify(triggerNotice(t, label, stopped));
   }
+}
+
+// The status line for a fired trigger. Only claims a broadcast was stopped if
+// one was actually running.
+export function triggerNotice(t: Trigger, label: string, stopped: boolean): string {
+  return `⚠ trigger /${t.pattern}/ @ ${label}${stopped ? " — broadcast stopped" : ""}`;
 }
 
 async function load() {
@@ -135,7 +141,7 @@ function close() {
   $("trigModal").classList.add("hidden");
 }
 
-export function initTriggers(deps: { notify: (msg: string) => void; stopBroadcast: () => void }) {
+export function initTriggers(deps: { notify: (msg: string) => void; stopBroadcast: () => boolean }) {
   notify = deps.notify;
   stopBroadcast = deps.stopBroadcast;
   $("trigClose").addEventListener("click", close);

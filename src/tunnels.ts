@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { latest } from "./focus";
 
 // SSH port-forward / SOCKS tunnels, riding the active SSH tab's connection (so
 // you don't re-enter the target): local (-L), remote (-R), dynamic SOCKS (-D).
@@ -26,16 +27,22 @@ let getActiveSsh: () => SshTarget | null = () => null;
 const $ = (id: string) => document.getElementById(id)!;
 const status = (m: string) => ($("tunStatus").textContent = m);
 
+const listing = latest();
+
 async function refresh() {
   const list = $("tunList");
-  list.innerHTML = "";
+  const n = listing.begin();
   let tunnels: TunnelInfo[];
   try {
     tunnels = await invoke<TunnelInfo[]>("tunnel_list");
   } catch (e) {
-    status(`${e}`);
+    if (listing.isCurrent(n)) status(`${e}`);
     return;
   }
+  // Clear only now, and only for the newest refresh: two overlapping refreshes
+  // (double-click, add while loading) used to both append, duplicating rows.
+  if (!listing.isCurrent(n)) return;
+  list.innerHTML = "";
   if (tunnels.length === 0) {
     const e = document.createElement("div");
     e.className = "tree-empty";
@@ -58,7 +65,11 @@ async function refresh() {
     del.textContent = "×";
     del.title = "close tunnel";
     del.addEventListener("click", async () => {
-      await invoke("tunnel_close", { id: t.id });
+      try {
+        await invoke("tunnel_close", { id: t.id });
+      } catch (e) {
+        status(`${e}`);
+      }
       void refresh();
     });
     row.appendChild(name);

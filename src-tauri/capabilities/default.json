@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Core permissions for the main window. Custom pty_* commands need no grant.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "core:window:allow-set-title"]
 }

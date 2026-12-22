@@ -34,6 +34,7 @@ import { initAgent, agentCommands, agentMode } from "./agent";
 import { currentFontSize, setGlobalFontSize } from "./session";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { shortcutFor, modalCloseId, IS_MAC } from "./keys";
+import { needsRefocus } from "./focus";
 
 // Set the theme class before any terminal is created, so the first xterm reads
 // the right palette from CSS.
@@ -535,6 +536,21 @@ searchInput.addEventListener("keydown", (e) => {
 document.getElementById("searchNext")!.addEventListener("click", () => mgr.searchNext(searchInput.value));
 document.getElementById("searchPrev")!.addEventListener("click", () => mgr.searchPrev(searchInput.value));
 document.getElementById("searchClose")!.addEventListener("click", closeSearch);
+
+// When the last panel / palette / dialog closes — by Escape, its × button, or a
+// palette command — put focus back on the terminal if it was left stranded on
+// <body> or the closed panel's hidden input (typing otherwise went nowhere).
+function refocusIfStranded() {
+  const open = document.querySelectorAll(".modal:not(.hidden)").length;
+  const a = document.activeElement as HTMLElement | null;
+  const active = a ? { isBody: a === document.body, visible: a.offsetParent !== null } : null;
+  if (needsRefocus(open, active)) mgr.active?.focus();
+}
+const modalWatch = new MutationObserver(() => queueMicrotask(refocusIfStranded));
+for (const m of document.querySelectorAll(".modal")) {
+  modalWatch.observe(m, { attributes: true, attributeFilter: ["class"] });
+}
+modalWatch.observe(document.body, { childList: true }); // ask() dialogs are added/removed
 
 // Escape closes the open panel through its own close button, so each panel's
 // cleanup still runs. Skipped while the paste-guard is up (handled above).

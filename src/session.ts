@@ -11,6 +11,7 @@ import type { Device } from "./detect";
 import { detectPrompt, stripAnsi } from "./detect";
 import { atPager } from "./capture";
 import { termTheme } from "./theme";
+import { shortcutFor, IS_MAC } from "./keys";
 
 export interface SessionHooks {
   // Keystrokes — the manager may fan these out to a broadcast group.
@@ -95,6 +96,9 @@ export class Session {
       // No WebGL — xterm falls back to the canvas renderer.
     }
 
+    // Let app shortcuts through: without this xterm consumes Ctrl+Shift+T etc.
+    // on Windows/Linux before the document handler sees them.
+    this.term.attachCustomKeyEventHandler((e) => e.type !== "keydown" || !shortcutFor(e, IS_MAC));
     this.term.onData((data) => hooks.onInput(data));
     this.term.onResize(({ rows, cols }) =>
       void invoke("pty_resize", { id: this.id, rows, cols })
@@ -346,6 +350,7 @@ export class Session {
   markClosed() {
     if (this.closed) return;
     this.closed = true;
+    this.cancelWaiters(); // a pending capture/expect can't succeed now — fail it fast
     this.term.write("\r\n\x1b[2m[session closed]\x1b[0m\r\n");
   }
 

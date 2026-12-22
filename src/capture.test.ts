@@ -1,5 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { captureCommands, cleanCapture, stripVolatile, findError, atPager } from "./capture";
+import { captureCommands, cleanCapture, forDiff, stripVolatile, findError, atPager } from "./capture";
+
+describe("cleanCapture on RouterOS", () => {
+  it("drops the prompt even when a resize drew it twice", () => {
+    const raw = "/export/export\r\n\r# by RouterOS 7.25.3\r\n/ip address\r\r\n\r\r\r[admin@hap] > \r[admin@hap] > ";
+    expect(cleanCapture(raw, "/export")).toBe("# by RouterOS 7.25.3\n/ip address");
+  });
+});
 
 describe("captureCommands", () => {
   it("knows how to dump a config without paging", () => {
@@ -35,6 +42,26 @@ describe("stripVolatile", () => {
   it("drops the RouterOS export timestamp but not real comments", () => {
     const t = "# 2026-11-14 22:13:20 by RouterOS 7.16\n# model = hAP ax2\n/interface bridge\n";
     expect(stripVolatile(t)).toBe("# model = hAP ax2\n/interface bridge\n");
+  });
+});
+
+describe("forDiff", () => {
+  const HEAD = "# 2026-12-22 13:16:16 by RouterOS 7.25.3\n";
+  it("ignores where RouterOS wrapped its lines for the terminal's width", () => {
+    const narrow = HEAD + '/ip firewall nat\nadd action=masquerade comment="wg nat" src-address=\\\n    10.0.0.0/24\nadd comment="a\\\n    \\_b" x=1';
+    const wide = HEAD + '/ip firewall nat\nadd action=masquerade comment="wg nat" src-address=10.0.0.0/24\nadd comment="a b" x=1';
+    expect(forDiff(narrow)).toBe(forDiff(wide));
+    expect(forDiff(wide)).toContain("src-address=10.0.0.0/24");
+  });
+  it("keeps a script one line per line, so a change in it stays small", () => {
+    const script = HEAD + 'add name=s source=":local a 1\\r\\\n    \\n:local b 2\\r\\\n    \\n:put \\\n    \\$a"';
+    expect(forDiff(script).split("\n")).toEqual(['add name=s source=":local a 1\\r\\n', ":local b 2\\r\\n", ':put \\$a"']);
+  });
+  it("still shows a real change", () => {
+    expect(forDiff(HEAD + "set a=\\\n    1")).not.toBe(forDiff(HEAD + "set a=2"));
+  });
+  it("leaves other vendors' trailing backslashes alone", () => {
+    expect(forDiff("banner \\\n    x")).toBe("banner \\\n    x");
   });
 });
 

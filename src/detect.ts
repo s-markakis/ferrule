@@ -4,11 +4,34 @@
 
 export type Device = "cisco" | "cisco-config" | "mikrotik" | "linux" | "unknown";
 
-// Matches CSI / simple escape sequences so detection runs on clean text.
-const ANSI = /\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b[@-_]/g;
+// CSI, OSC (window titles) and two-/three-byte escapes — the last include
+// ESC 7 / ESC 8, which RouterOS 7 puts around its prompt.
+const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]/g;
+// An escape sequence that has started but not finished at the end of a chunk.
+const PARTIAL = /\x1b(?:\[[0-?]*[ -/]*|\][^\x07\x1b]*\x1b?|[ -/]*)$/;
+const PARTIAL_MAX = 4096;
 
 export function stripAnsi(s: string): string {
   return s.replace(ANSI, "");
+}
+
+// Strip a stream: a sequence cut in two by a read boundary is held until the
+// rest arrives, or its halves would end up as text in captures and logs.
+export function ansiStripper(): (chunk: string) => string {
+  let held = "";
+  return (chunk) => {
+    const s = held + chunk;
+    const m = PARTIAL.exec(s);
+    held = m && m[0].length <= PARTIAL_MAX ? m[0] : "";
+    return stripAnsi(held ? s.slice(0, -held.length) : s);
+  };
+}
+
+// What the bottom line shows: a device may return to column 0 and draw it again
+// (RouterOS does so before every prompt and after every resize).
+export function currentLine(clean: string): string {
+  const line = clean.slice(clean.lastIndexOf("\n") + 1).replace(/\r+$/, "");
+  return line.slice(line.lastIndexOf("\r") + 1);
 }
 
 export function deviceLabel(d: Device): string {
@@ -52,7 +75,7 @@ export function detectPrompt(line: string): Device | null {
   const s = line.trimEnd();
   if (!s) return null;
   if (/\((?:config|cfg)[^)]*\)\s*#$/i.test(s)) return "cisco-config";
-  if (/^\[[^@\]]+@[^\]]+\]\s*(?:\/[\w\-/ ]*)?>$/.test(s)) return "mikrotik";
+  if (/^\[[^@\]]+@[^\]]+\]\s*(?:\/[\w\-/ ]*)?(?:<SAFE>|>)$/.test(s)) return "mikrotik";
   if (/[\w.\-]+@[\w.\-]+:.*[$#]$/.test(s)) return "linux";
   if (/^[A-Za-z][\w.\-]{0,63}[>#]$/.test(s)) return "cisco";
   return null;

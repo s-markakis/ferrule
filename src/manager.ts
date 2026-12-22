@@ -8,6 +8,7 @@ import { deviceShort } from "./detect";
 import type { ExitInfo } from "./wire";
 import { reconnectDecision } from "./wire";
 import { afterClose } from "./panes";
+import { icon } from "./icon";
 
 function newId(): string {
   try {
@@ -185,6 +186,7 @@ export class SessionManager {
     if (!s || s.closed) return;
     s.markClosed();
     this.renderTabs();
+    if (id === this.activeId) this.onActiveChange(s);
     if (!this.autoReconnect) return;
     const d = reconnectDecision({
       kind: s.spec.kind,
@@ -661,10 +663,12 @@ export class SessionManager {
         (id === this.activeId ? " active" : "") +
         (this.split && id === this.secondaryId ? " pane2" : "") +
         (s.closed ? " closed" : "") +
-        (s.env ? " env-" + s.env : "") +
         (this.broadcasting && member ? " member" : "");
 
       // Drag to reorder.
+      tab.setAttribute("role", "tab");
+      tab.setAttribute("aria-selected", String(id === this.activeId));
+      tab.addEventListener("click", () => this.activate(id));
       tab.draggable = true;
       tab.addEventListener("dragstart", () => {
         this.dragId = id;
@@ -679,9 +683,9 @@ export class SessionManager {
       // Broadcast-membership dot — shown only while broadcasting.
       if (this.broadcasting) {
         const dot = document.createElement("button");
-        dot.className = "tab-cast" + (member ? " on" : "");
-        dot.textContent = member ? "◉" : "◯";
-        dot.title = "toggle broadcast membership";
+        dot.className = "tool" + (member ? " active" : "");
+        dot.append(icon("cast"));
+        dot.title = member ? "Receives broadcast — click to exclude" : "Excluded from broadcast — click to include";
         dot.addEventListener("click", (e) => {
           e.stopPropagation();
           this.toggleMember(id);
@@ -689,26 +693,33 @@ export class SessionManager {
         tab.appendChild(dot);
       }
 
+      if (s.env) {
+        const env = document.createElement("span");
+        env.className = "dot env-" + s.env;
+        env.title = `environment: ${s.env}`;
+        tab.appendChild(env);
+      }
+
       if (this.logging.has(id)) {
         const rec = document.createElement("span");
-        rec.className = "tab-rec";
-        rec.textContent = "●";
-        rec.title = "logging to file";
+        rec.className = "tab-mark";
+        rec.append(icon("log"));
+        rec.title = "Logging to file";
         tab.appendChild(rec);
       }
       if (this.recording.has(id)) {
         const cst = document.createElement("span");
-        cst.className = "tab-castrec";
-        cst.textContent = "⏺";
-        cst.title = "recording asciinema cast";
+        cst.className = "tab-mark";
+        cst.append(icon("rec"));
+        cst.title = "Recording";
         tab.appendChild(cst);
       }
 
       if (this.shared.has(id)) {
         const ag = document.createElement("span");
-        ag.className = "tab-agent";
+        ag.className = "tab-mark";
         ag.textContent = "⇄";
-        ag.title = "shared with the agent (control socket)";
+        ag.title = "Shared with the agent (control socket)";
         tab.appendChild(ag);
       }
 
@@ -722,7 +733,6 @@ export class SessionManager {
       const label = document.createElement("span");
       label.className = "tab-label";
       label.textContent = s.title;
-      label.addEventListener("click", () => this.activate(id));
       // Double-click to rename.
       label.addEventListener("dblclick", (e) => {
         e.stopPropagation();
@@ -730,6 +740,7 @@ export class SessionManager {
         input.className = "tab-rename";
         input.value = s.title;
         label.replaceWith(input);
+        input.addEventListener("click", (ev) => ev.stopPropagation()); // else the tab re-renders
         input.focus();
         input.select();
         const commit = () => this.rename(id, input.value);
@@ -744,9 +755,9 @@ export class SessionManager {
 
       if (s.closed) {
         const rc = document.createElement("button");
-        rc.className = "tab-reconnect";
-        rc.textContent = "⟳";
-        rc.title = "reconnect";
+        rc.className = "tool";
+        rc.append(icon("refresh"));
+        rc.title = "Reconnect";
         rc.addEventListener("click", (e) => {
           e.stopPropagation();
           void this.reconnect(id);
@@ -755,9 +766,9 @@ export class SessionManager {
       }
 
       const x = document.createElement("button");
-      x.className = "tab-close";
-      x.textContent = "×";
-      x.title = "close tab";
+      x.className = "tool tab-close";
+      x.append(icon("close"));
+      x.title = "Close tab";
       x.addEventListener("click", (e) => {
         e.stopPropagation();
         void this.close(id);
@@ -765,5 +776,7 @@ export class SessionManager {
       tab.appendChild(x);
       this.tabsEl.appendChild(tab);
     }
+    // Rebuilding resets the strip's scroll; keep the active tab in view.
+    this.tabsEl.querySelector(".tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 }

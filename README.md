@@ -17,9 +17,9 @@ keys, ssh-agent, `ProxyJump`, `ssh_config` — for almost no code); serial is a
 direct port stream. The backend keeps an id-keyed map of live sessions and tags
 output events with the tab id, so the UI runs **many concurrent tabs**, with
 **broadcast input** (type once → every selected tab). A sidebar holds a
-**persisted session tree** (click to open; ★ to save the active tab; grouped by
-folder) and the **qsafe credential vault**. A connect bar drives all three
-transports.
+**persisted session tree** (click to open; + to save the active tab; right-click
+for options; grouped by folder) and the **qsafe credential vault**. **New session**
+opens one form for every transport; **quick connect** takes `user@host` directly.
 
 ## Stack
 
@@ -75,15 +75,17 @@ release.
   focus to the other pane; the active pane carries a top accent bar.
 - **⌘↑ / ⌘↓** jump to the previous / next device prompt in the scrollback.
 - Tabs: drag to reorder, double-click to rename. Sidebar: drag edge to resize.
-- Toolbar keeps only the five per-session toggles (cast/guard/log/rec/hl); the
-  sftp/snippets/macros/triggers/logs/netssh/copilot panels and the
-  auto-reconnect toggle live in the palette. A bottom status bar shows the
+- Everything is in the **Session**, **Tools** and **Settings** menus as well as the
+  palette. The toolbar repeats the common ones (broadcast, log, record, split,
+  find); a narrow window drops those shortcuts first and floats the sidebar over
+  the terminal, so nothing becomes unreachable. A bottom status bar shows the
   message, tab count, device and broadcast state.
 
 ## Tests
 
 ```sh
-./run-tests.sh      # tsc + vitest + cargo test, one GREEN/FAIL line
+./run-tests.sh      # tsc + vitest + layout + cargo test, one GREEN/FAIL line
+node scripts/layout-check.mjs   # just the layout: clipped controls, fonts, menu focus, six window sizes
 npm test            # vitest only
 ```
 
@@ -228,7 +230,7 @@ live socket it is a standalone headless `ssh -N` (key/agent auth only).
 
 ## Serial console
 
-- **Framing and flow control** are set in the connect bar: `8N1` / `7E1` / `8N2`
+- **Framing and flow control** are set in *New session → Serial*: `8N1` / `7E1` / `8N2`
   style, and none / RTS-CTS / XON-XOFF. They are saved with the session.
 - **Break** — ⌘K → *Serial: send Break* (≈300 ms). This is how you interrupt a
   boot to reach Cisco ROMMON for password recovery.
@@ -279,7 +281,7 @@ were not sent. A device whose prompt isn't recognised stops the roll.
 
 ## How targets reach OpenSSH
 
-Host, user and jump strings come from the connect bar, `sessions.toml` and the
+Host, user and jump strings come from the New session dialog, the quick connect field, `sessions.toml` and the
 restored workspace — files that can be imported or hand-edited. `sshargs.rs` is
 the one place they become argv for ssh, sftp and tunnels: hosts are
 allowlisted, nothing may begin with `-` or carry whitespace, and the destination
@@ -295,7 +297,7 @@ that drives them through netssh's MCP server. ferrule's backend speaks the
 session is shared: what golem opens and drives, you can watch and drive here,
 and vice versa.
 
-**Built (increment 1):** a **netssh console pane** (`netssh` toolbar button) —
+**Built (increment 1):** a **netssh console pane** (Tools → *netssh console*) —
 lists the daemon's live sessions (`sessions`), and runs a command against the
 selected one (`run`), showing cleaned output. It's command-oriented (not a raw
 PTY), so it's a console, not an xterm tab. Socket path: `$NETSSH_SOCK`, else
@@ -376,7 +378,7 @@ public key.
 - **Auto-lock:** the vault locks after 15 minutes without keyboard or mouse
   input, and when the machine has slept. Sessions already open are unaffected.
 - **Enable secrets** are stored per tab, separate from the login password
-  (⌘K → *Vault: store 🔑 field as ENABLE secret*), for serial and telnet tabs
+  (⌘K → *Vault: save an enable secret*), for serial and telnet tabs
   too. They are typed only when you ask (⌘K → *Vault: type ENABLE secret*),
   never automatically — the backend writes it into the session; it is never
   returned to the frontend.

@@ -5,14 +5,17 @@ import { SessionManager } from "./manager";
 import type { PasteRequest } from "./manager";
 import type { Session } from "./session";
 import type { SavedSession } from "./types";
-import { savedToSpec, specToSaved, sshKey, parseConnect, parseFraming, enableKey } from "./types";
-import type { Flow } from "./types";
+import { savedToSpec, specToSaved, sshKey, parseConnect, enableKey } from "./types";
+import { initConnect, openConnect, rescanPorts } from "./connect";
+import { icon } from "./icon";
+import { menuButton, openMenu } from "./menu";
+import type { MenuItem } from "./menu";
 import { lockReason, TICK_MS } from "./idle";
 import { askText } from "./ask";
 import { initChangeWindow, captureBefore, captureAfter } from "./changewin";
 import { initXfer, openXfer } from "./xfer";
 import { groupSessions, sessionsUnder, mergeImported } from "./tree";
-import { toggleHighlight } from "./highlight";
+import { isHighlight, toggleHighlight } from "./highlight";
 import { deviceLabel, isNetworkDevice } from "./detect";
 import { initSftp, openSftp } from "./sftp";
 import { initSnippets, openSnippets } from "./snippets";
@@ -27,7 +30,7 @@ import { initCopilot, openCopilot } from "./copilot";
 import type { Workspace } from "./manager";
 import type { PaletteCommand } from "./palette";
 import { initPalette, openPalette } from "./palette";
-import { initialDark, setTheme } from "./theme";
+import { initialDark, isDark, setTheme } from "./theme";
 import { b64ToBytes } from "./wire";
 import type { ExitInfo } from "./wire";
 import { initAgent, agentCommands, agentMode } from "./agent";
@@ -43,17 +46,14 @@ setTheme(initialDark());
 const termsEl = document.getElementById("terms")!;
 const tabsEl = document.getElementById("tabs")!;
 const statusEl = document.getElementById("sbMsg") as HTMLSpanElement;
-const targetEl = document.getElementById("target") as HTMLInputElement;
-const legacyEl = document.getElementById("legacy") as HTMLInputElement;
-const portEl = document.getElementById("serialPort") as HTMLSelectElement;
-const baudEl = document.getElementById("baud") as HTMLInputElement;
+const quickEl = document.getElementById("quick") as HTMLInputElement;
 const treeEl = document.getElementById("tree")!;
-const folderEl = document.getElementById("folder") as HTMLInputElement;
 const vaultPassEl = document.getElementById("vaultPass") as HTMLInputElement;
 const vaultBtn = document.getElementById("vaultBtn") as HTMLButtonElement;
 const vaultStateEl = document.getElementById("vaultState") as HTMLDivElement;
 const credPassEl = document.getElementById("credPass") as HTMLInputElement;
 const credSetBtn = document.getElementById("credSet") as HTMLButtonElement;
+const enableSetBtn = document.getElementById("enableSet") as HTMLButtonElement;
 
 function status(msg: string) {
   statusEl.textContent = msg;
@@ -98,8 +98,8 @@ pasteCancelBtn.addEventListener("click", closePaste);
 
 function updateBanner(s: Session | null) {
   const banner = document.getElementById("banner")!;
-  if (s && isNetworkDevice(s.device)) {
-    banner.textContent = `live device · ${deviceLabel(s.device)}`;
+  if (s && !s.closed && isNetworkDevice(s.device)) {
+    banner.textContent = `Live device: ${deviceLabel(s.device)}`;
     banner.className = "banner show" + (s.device === "cisco-config" ? " danger" : "");
   } else {
     banner.className = "banner";
@@ -111,7 +111,7 @@ const mgr = new SessionManager(
   termsEl,
   tabsEl,
   (s) => {
-    status(s ? s.title : "no session");
+    status(s ? s.title : "");
     // Keep the log toggle + banner in sync with the newly-active tab.
     document.getElementById("log")?.classList.toggle("active", !!s && mgr.isLogging(s.id));
     document.getElementById("rec")?.classList.toggle("active", !!s && mgr.isRecording(s.id));
@@ -131,70 +131,30 @@ listen<{ id: string } & ExitInfo>("pty://exit", (e) => {
   updateInfo();
 });
 
-window.addEventListener("resize", () => mgr.fitActive());
+// Re-measure whenever the terminal area changes size for any reason: the window,
+// the sidebar, or a bar appearing above it. Do it right here, not in a later
+// frame: by then the browser has clamped xterm's scroll position, xterm takes
+// that for the user scrolling up, and the prompt ends up out of view.
+new ResizeObserver(() => mgr.fitActive()).observe(termsEl);
 
-// --- connect bar -> new tabs ---------------------------------------------
+// --- connecting -> new tabs ---------------------------------------------
 
-const jumpEl = document.getElementById("jump") as HTMLInputElement;
-
-const framingEl = document.getElementById("framing") as HTMLInputElement;
-const flowEl = document.getElementById("flow") as HTMLSelectElement;
 const treeFilterEl = document.getElementById("treeFilter") as HTMLInputElement;
 
-// SSH by default; telnet://… or tcp://… in the target opens a TCP session.
-function connectSsh() {
-  const spec = parseConnect(targetEl.value, legacyEl.checked, jumpEl.value.trim() || undefined);
+// Quick connect: SSH by default; telnet://… or tcp://… opens a TCP session.
+function quickConnect() {
+  const spec = parseConnect(quickEl.value, false);
   if (!spec) {
-    status("enter user@host, telnet://host[:port] or tcp://host:port");
+    status("Enter user@host, telnet://host[:port] or tcp://host:port");
     return;
   }
-  if (spec.kind === "tcp" && spec.telnet) status("telnet is cleartext — credentials cross the network readable");
+  quickEl.value = "";
   void mgr.open(spec);
+  if (spec.kind === "tcp" && spec.telnet) status("Telnet is not encrypted: credentials cross the network readable");
 }
 
 function openLocal() {
   void mgr.open({ kind: "local" });
-}
-
-function connectSerial() {
-  const path = portEl.value;
-  if (!path) {
-    status("no serial port selected");
-    return;
-  }
-  const baud = parseInt(baudEl.value, 10);
-  if (!Number.isInteger(baud) || baud <= 0) {
-    status("invalid baud");
-    return;
-  }
-  const framing = framingEl.value.trim().toUpperCase() || "8N1";
-  if (!parseFraming(framing)) {
-    status("invalid framing — use e.g. 8N1, 7E1, 8N2");
-    return;
-  }
-  void mgr.open({ kind: "serial", path, baud, framing, flow: flowEl.value as Flow });
-}
-
-async function rescanPorts() {
-  try {
-    const ports = await invoke<string[]>("list_serial_ports");
-    portEl.innerHTML = "";
-    if (ports.length === 0) {
-      const opt = document.createElement("option");
-      opt.textContent = "(no serial ports)";
-      opt.disabled = true;
-      portEl.appendChild(opt);
-      return;
-    }
-    for (const p of ports) {
-      const opt = document.createElement("option");
-      opt.value = p;
-      opt.textContent = p.replace(/^\/dev\//, "");
-      portEl.appendChild(opt);
-    }
-  } catch (e) {
-    status(`serial scan failed: ${e}`);
-  }
 }
 
 // --- saved-session tree ---------------------------------------------------
@@ -250,7 +210,7 @@ function renderTree() {
   if (saved.length === 0) {
     const empty = document.createElement("div");
     empty.className = "tree-empty";
-    empty.textContent = "no saved sessions";
+    empty.textContent = "No saved sessions yet. Use + to save the one you have open.";
     treeEl.appendChild(empty);
     return;
   }
@@ -261,7 +221,7 @@ function renderTree() {
   if (groups.length === 0) {
     const empty = document.createElement("div");
     empty.className = "tree-empty";
-    empty.textContent = "no sessions match the filter";
+    empty.textContent = "No sessions match the filter.";
     treeEl.appendChild(empty);
     return;
   }
@@ -276,83 +236,112 @@ function renderTree() {
       name.textContent = g.label;
       name.title = g.folder;
       const all = document.createElement("button");
-      all.className = "folder-open";
-      all.textContent = "▶";
+      all.className = "tool";
+      all.append(icon("play"));
       const under = sessionsUnder(saved, g.folder);
-      all.title = `open all ${under.length} session${under.length === 1 ? "" : "s"} in ${g.folder}`;
+      all.title = `Open all ${under.length} session${under.length === 1 ? "" : "s"} in ${g.folder}`;
       all.addEventListener("click", () => void openFolder(g.folder));
       h.append(name, all);
       treeEl.appendChild(h);
     }
     for (const s of g.items) {
       const row = document.createElement("div");
-      row.className = "leaf kind-" + s.kind;
+      row.className = "leaf";
       row.style.marginLeft = indent;
+      row.title = [s.kind.toUpperCase(), s.host ?? s.path, s.env && `environment: ${s.env}`].filter(Boolean).join(" · ");
+      row.addEventListener("click", () => {
+        appEl.classList.remove("sidebar-open");
+        void openSaved(s);
+      });
 
+      const dot = document.createElement("span");
+      dot.className = "dot" + (s.env ? " env-" + s.env : "");
       const label = document.createElement("span");
       label.className = "leaf-label";
       label.textContent = s.name;
-      label.title = s.kind;
-      label.addEventListener("click", () => void openSaved(s));
+      row.append(dot, label);
+      if (s.kind !== "ssh") {
+        const kind = document.createElement("span");
+        kind.className = "leaf-kind";
+        kind.textContent = s.kind === "tcp" && s.telnet ? "telnet" : s.kind;
+        row.appendChild(kind);
+      }
+      if (s.autolog) {
+        const lg = document.createElement("span");
+        lg.className = "leaf-log";
+        lg.textContent = "log";
+        lg.title = "Logs automatically when opened";
+        row.appendChild(lg);
+      }
 
-      // Auto-log toggle: start logging automatically when this row is opened.
-      const lg = document.createElement("button");
-      lg.className = "leaf-log" + (s.autolog ? " on" : "");
-      lg.textContent = "●";
-      lg.title = s.autolog ? "auto-log: on" : "auto-log: off";
-      lg.addEventListener("click", (e) => {
+      const more = document.createElement("button");
+      more.className = "tool";
+      more.title = "Options";
+      more.setAttribute("aria-label", `Options for ${s.name}`);
+      more.append(icon("more"));
+      more.addEventListener("click", (e) => {
         e.stopPropagation();
-        s.autolog = !s.autolog;
-        renderTree();
-        void persist();
+        const r = more.getBoundingClientRect();
+        openMenu(savedMenu(s), { x: r.left, y: r.bottom + 2 });
       });
-
-      // Environment colour cue — cycle none → prod → lab → staging.
-      const envs: Env[] = ["", "prod", "lab", "staging"];
-      const ev = document.createElement("button");
-      ev.className = "leaf-env" + (s.env ? " env-" + s.env : "");
-      ev.textContent = s.env ? s.env[0].toUpperCase() : "○";
-      ev.title = s.env ? `environment: ${s.env}` : "set environment colour";
-      ev.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const i = envs.indexOf(s.env ?? "");
-        s.env = envs[(i + 1) % envs.length];
-        renderTree();
-        void persist();
+      row.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        openMenu(savedMenu(s), { x: e.clientX, y: e.clientY });
       });
-
-      const del = document.createElement("button");
-      del.className = "leaf-del";
-      del.textContent = "×";
-      del.title = "remove from tree";
-      del.addEventListener("click", (e) => {
-        e.stopPropagation();
-        saved = saved.filter((x) => x !== s);
-        renderTree();
-        void persist();
-      });
-
-      row.appendChild(label);
-      row.appendChild(ev);
-      row.appendChild(lg);
-      row.appendChild(del);
+      row.appendChild(more);
       treeEl.appendChild(row);
     }
   }
 }
 
-function saveActive() {
-  const s = mgr.active;
-  if (!s) {
-    status("no active session to save");
-    return;
-  }
-  const folder = folderEl.value.trim() || undefined;
-  const entry = specToSaved(s.spec, s.title, folder);
+function savedMenu(s: SavedSession): MenuItem[] {
+  const edit = (change: () => void) => () => {
+    change();
+    renderTree();
+    void persist();
+  };
+  const env = (label: string, value: Env): MenuItem => ({
+    label,
+    checked: (s.env ?? "") === value,
+    run: edit(() => (s.env = value)),
+  });
+  return [
+    { label: "Open", run: () => void openSaved(s) },
+    { label: "Rename…", run: () => void askText("Rename session", "", s.name).then((n) => n?.trim() && edit(() => (s.name = n.trim()))()) },
+    {
+      label: "Move to folder…",
+      run: () =>
+        void askText("Move to folder", "Use / for subfolders, e.g. Client/Site. Leave empty for the top level.", s.folder ?? "").then(
+          (f) => f !== null && edit(() => (s.folder = f.trim() || undefined))()
+        ),
+    },
+    { label: "Log automatically", checked: !!s.autolog, run: edit(() => (s.autolog = !s.autolog)) },
+    { heading: "Environment" },
+    env("None", ""),
+    env("Production", "prod"),
+    env("Staging", "staging"),
+    env("Lab", "lab"),
+    "-",
+    { label: "Remove from sidebar", danger: true, run: edit(() => (saved = saved.filter((x) => x !== s))) },
+  ];
+}
+
+function save(entry: SavedSession) {
   saved.push(entry);
   renderTree();
   void persist();
-  status(`saved ${entry.name}${folder ? " / " + folder : ""}`);
+  status(`Saved ${entry.name}${entry.folder ? ` in ${entry.folder}` : ""}`);
+}
+
+async function saveActive() {
+  const s = mgr.active;
+  if (!s) {
+    status("No active session to save");
+    return;
+  }
+  const folder = await askText(`Save “${s.title}”`, "Folder, e.g. Client/Site. Leave empty for the top level.");
+  if (folder === null) return;
+  save({ ...specToSaved(s.spec, s.title, folder.trim() || undefined), env: s.env || undefined });
 }
 
 // --- credential vault -----------------------------------------------------
@@ -363,6 +352,8 @@ interface VaultStatus {
   count: number;
 }
 
+let vaultUnlocked = false;
+
 async function refreshVault() {
   let st: VaultStatus;
   try {
@@ -371,15 +362,33 @@ async function refreshVault() {
     vaultStateEl.textContent = `vault error: ${e}`;
     return;
   }
-  if (st.unlocked) {
-    vaultBtn.textContent = "lock";
-    vaultStateEl.textContent = `unlocked · ${st.count} credential${st.count === 1 ? "" : "s"}`;
-  } else {
-    vaultBtn.textContent = st.exists ? "unlock" : "create";
-    vaultStateEl.textContent = st.exists ? "locked" : "no vault — set a passphrase to create";
-  }
+  vaultUnlocked = st.unlocked;
+  vaultBtn.textContent = st.unlocked ? "Lock" : st.exists ? "Unlock" : "Create vault";
+  vaultPassEl.classList.toggle("hidden", st.unlocked);
+  vaultStateEl.textContent = st.unlocked
+    ? `Unlocked. ${st.count} saved password${st.count === 1 ? "" : "s"}.`
+    : st.exists
+      ? ""
+      : "There is no vault yet. Choose a passphrase to create one.";
+  document.getElementById("vaultBadge")!.textContent = st.unlocked ? "Unlocked" : st.exists ? "Locked" : "Not set up";
+  document.getElementById("vaultIcon")!.replaceChildren(icon(st.unlocked ? "unlock" : "lock"));
+  const spec = mgr.active?.spec;
+  document.getElementById("vaultCred")!.classList.toggle("hidden", !st.unlocked || !spec || !enableKey(spec));
+  document.getElementById("vaultTarget")!.textContent = mgr.active?.title ?? "";
   credPassEl.disabled = !st.unlocked;
-  credSetBtn.disabled = !st.unlocked;
+  credSetBtn.disabled = !st.unlocked || !spec || !sshKey(spec);
+  enableSetBtn.disabled = !st.unlocked;
+}
+
+function openVault() {
+  document.getElementById("vaultModal")!.classList.remove("hidden");
+  void refreshVault().then(() => (vaultUnlocked ? credPassEl : vaultPassEl).focus());
+}
+
+function closeVault() {
+  vaultPassEl.value = "";
+  credPassEl.value = "";
+  document.getElementById("vaultModal")!.classList.add("hidden");
 }
 
 async function vaultButton() {
@@ -392,7 +401,7 @@ async function vaultButton() {
   }
   const pass = vaultPassEl.value;
   if (!pass) {
-    vaultStateEl.textContent = "enter a passphrase";
+    vaultStateEl.textContent = "Enter a passphrase.";
     return;
   }
   try {
@@ -408,18 +417,18 @@ async function setCred() {
   const s = mgr.active;
   const key = s ? sshKey(s.spec) : null;
   if (!key) {
-    vaultStateEl.textContent = "active tab is not an SSH session";
+    vaultStateEl.textContent = "The active tab is not an SSH session.";
     return;
   }
   if (!credPassEl.value) {
-    vaultStateEl.textContent = "enter a password";
+    vaultStateEl.textContent = "Enter a password.";
     return;
   }
   try {
     await invoke("vault_set", { id: key, secret: credPassEl.value });
     credPassEl.value = "";
     await refreshVault();
-    vaultStateEl.textContent = `stored password for ${key}`;
+    vaultStateEl.textContent = `Saved the password for ${key}.`;
   } catch (e) {
     vaultStateEl.textContent = `${e}`;
   }
@@ -427,11 +436,14 @@ async function setCred() {
 
 // --- wiring ---------------------------------------------------------------
 
-document.getElementById("connect")!.addEventListener("click", connectSsh);
-document.getElementById("local")!.addEventListener("click", openLocal);
-document.getElementById("serial")!.addEventListener("click", connectSerial);
-document.getElementById("rescan")!.addEventListener("click", () => void rescanPorts());
-document.getElementById("save")!.addEventListener("click", saveActive);
+document.getElementById("newBtn")!.addEventListener("click", () => openConnect());
+document.getElementById("emptyNew")!.addEventListener("click", () => openConnect());
+document.getElementById("emptyLocal")!.addEventListener("click", openLocal);
+document.getElementById("tabNew")!.addEventListener("click", openLocal);
+document.getElementById("save")!.addEventListener("click", () => void saveActive());
+document.getElementById("vaultOpen")!.addEventListener("click", openVault);
+document.getElementById("vaultClose")!.addEventListener("click", closeVault);
+enableSetBtn.addEventListener("click", () => void storeEnable());
 vaultBtn.addEventListener("click", () => void vaultButton());
 credSetBtn.addEventListener("click", () => void setCred());
 const castBtn = document.getElementById("cast") as HTMLButtonElement;
@@ -443,7 +455,7 @@ castBtn.addEventListener("click", () => {
   castInputBar.classList.toggle("hidden", !on);
   if (on) castInput.focus();
   updateInfo();
-  status(on ? "broadcast ON — typing goes to selected tabs" : "broadcast off");
+  status(on ? "Broadcast on: typing goes to every selected tab" : "Broadcast off");
 });
 castInput.addEventListener("keydown", (e) => {
   if (e.key !== "Enter") return;
@@ -477,29 +489,29 @@ recBtn.addEventListener("click", async () => {
   recBtn.classList.toggle("active", msg.startsWith("recording →"));
   status(msg);
 });
-const hlBtn = document.getElementById("hl") as HTMLButtonElement;
-hlBtn.addEventListener("click", () => {
-  const on = toggleHighlight();
-  hlBtn.classList.toggle("active", on);
-  status(on ? "keyword highlighting on" : "keyword highlighting off");
-});
-const guardBtn = document.getElementById("guard") as HTMLButtonElement;
-guardBtn.classList.add("active"); // paste-guard defaults on
-guardBtn.addEventListener("click", () => {
-  const on = guardBtn.classList.toggle("active");
-  mgr.setGuard(on);
-  status(on ? "paste-guard on" : "paste-guard off");
-});
-const themeBtn = document.getElementById("theme") as HTMLButtonElement;
-themeBtn.addEventListener("click", () => {
-  setTheme(!document.body.classList.contains("dark"));
+function doHighlight() {
+  status(toggleHighlight() ? "Keyword highlighting on" : "Keyword highlighting off");
+}
+let guardOn = true; // paste-guard defaults on
+function doGuard() {
+  guardOn = !guardOn;
+  mgr.setGuard(guardOn);
+  status(guardOn ? "Multi-line pastes ask first" : "Multi-line pastes are sent without asking");
+}
+function doTheme() {
+  setTheme(!isDark());
   mgr.applyTheme(); // re-theme open terminals
-});
-// Panel openers (reached via the ⌘K palette — no longer toolbar buttons).
+}
+function doSplit() {
+  const was = mgr.isSplit;
+  const on = mgr.toggleSplit();
+  status(on ? "Two sessions side by side" : was ? "Single session" : "Split needs a second open session");
+}
+// Panel openers (Tools menu and ⌘K palette).
 function doSftp() {
   const ssh = mgr.activeSsh();
   if (!ssh) {
-    status("SFTP needs an active SSH tab");
+    status("SFTP needs an active SSH session");
     return;
   }
   openSftp(ssh);
@@ -543,10 +555,26 @@ document.getElementById("searchClose")!.addEventListener("click", closeSearch);
 function refocusIfStranded() {
   const open = document.querySelectorAll(".modal:not(.hidden)").length;
   const a = document.activeElement as HTMLElement | null;
-  const active = a ? { isBody: a === document.body, visible: a.offsetParent !== null } : null;
+  // Not offsetParent: that is null for position:fixed too, i.e. for an open menu.
+  const active = a ? { isBody: a === document.body, visible: a.getClientRects().length > 0 } : null;
   if (needsRefocus(open, active)) mgr.active?.focus();
 }
-const modalWatch = new MutationObserver(() => queueMicrotask(refocusIfStranded));
+// The other way round: while a dialog is open the terminal behind it must not
+// have the keyboard, or what is typed goes to a live device out of sight.
+function keepFocusInDialog() {
+  const open = [...document.querySelectorAll<HTMLElement>(".modal:not(.hidden)")].pop();
+  if (!open || !termsEl.contains(document.activeElement)) return;
+  const box = (open.firstElementChild ?? open) as HTMLElement;
+  box.tabIndex = -1;
+  box.focus();
+}
+termsEl.addEventListener("focusin", keepFocusInDialog);
+const modalWatch = new MutationObserver(() =>
+  queueMicrotask(() => {
+    refocusIfStranded();
+    keepFocusInDialog();
+  })
+);
 for (const m of document.querySelectorAll(".modal")) {
   modalWatch.observe(m, { attributes: true, attributeFilter: ["class"] });
 }
@@ -568,6 +596,8 @@ document.addEventListener("keydown", (e) => {
 document.addEventListener("keydown", (e) => {
   const sc = shortcutFor(e, IS_MAC);
   if (!sc) return;
+  // Not behind an open dialog: ⌘W there would close a live session out of sight.
+  if (document.querySelector(".modal:not(.hidden)")) return e.preventDefault();
   // ⌘↵ only means something in split; otherwise leave Enter alone.
   if (sc === "cyclePane" && !mgr.isSplit) return;
   e.preventDefault();
@@ -589,7 +619,7 @@ document.addEventListener("keydown", (e) => {
     case "sidebar":
       return toggleSidebar();
     case "split":
-      return status(mgr.toggleSplit() ? "split: two panes" : "single pane");
+      return doSplit();
     case "cyclePane":
       return mgr.cyclePane();
     case "promptUp":
@@ -605,21 +635,28 @@ document.addEventListener("keydown", (e) => {
 
 function updateInfo() {
   const s = mgr.active;
-  const parts = [`${mgr.count} tab${mgr.count === 1 ? "" : "s"}`];
-  if (s && s.device !== "unknown") parts.push(s.device);
-  if (mgr.isBroadcasting) parts.push("cast ON");
+  document.getElementById("empty")!.classList.toggle("hidden", mgr.count > 0);
+  document.getElementById("splitBtn")!.classList.toggle("active", mgr.isSplit);
+  const parts = [`${mgr.count} session${mgr.count === 1 ? "" : "s"}`];
+  if (s && s.device !== "unknown") parts.push(deviceLabel(s.device));
+  if (mgr.isBroadcasting) parts.push("Broadcast on");
   if (agentMode() !== "off") {
-    parts.push(`agent ${agentMode() === "send" ? "read+send" : "read-only"} (${mgr.sharedCount} shared)`);
+    parts.push(`Agent ${agentMode() === "send" ? "read+send" : "read-only"} (${mgr.sharedCount} shared)`);
   }
   (document.getElementById("sbInfo") as HTMLElement).textContent = parts.join("  ·  ");
 }
 
 const appEl = document.getElementById("app")!;
 const sidebarEl = document.getElementById("sidebar") as HTMLElement;
+// Below this width the sidebar floats over the terminal (see styles.css), so
+// the toggle opens it on request instead of collapsing it.
+const narrow = window.matchMedia("(max-width: 760px)");
 function toggleSidebar() {
-  appEl.classList.toggle("sidebar-collapsed");
-  mgr.fitActive();
+  appEl.classList.toggle(narrow.matches ? "sidebar-open" : "sidebar-collapsed");
 }
+narrow.addEventListener("change", () => appEl.classList.remove("sidebar-open"));
+termsEl.addEventListener("mousedown", () => appEl.classList.remove("sidebar-open"));
+document.getElementById("sidebarBtn")!.addEventListener("click", toggleSidebar);
 
 try {
   const w = localStorage.getItem("ferrule-sidebar-w");
@@ -636,7 +673,7 @@ document.getElementById("sidebarResize")!.addEventListener("mousedown", (e) => {
 });
 window.addEventListener("mousemove", (e) => {
   if (!dragging) return;
-  sidebarEl.style.width = `${Math.max(150, Math.min(360, e.clientX))}px`;
+  sidebarEl.style.width = `${Math.max(170, Math.min(380, e.clientX))}px`;
 });
 window.addEventListener("mouseup", () => {
   if (!dragging) return;
@@ -647,13 +684,10 @@ window.addEventListener("mouseup", () => {
   } catch {
     /* ignore */
   }
-  mgr.fitActive();
 });
-targetEl.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") connectSsh();
-});
-baudEl.addEventListener("keydown", (e) => {
-  if (e.key === "Enter") connectSerial();
+quickEl.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") quickConnect();
+  else if (e.key === "Escape") mgr.active?.focus();
 });
 vaultPassEl.addEventListener("keydown", (e) => {
   if (e.key === "Enter") void vaultButton();
@@ -760,7 +794,7 @@ async function storeEnable() {
   const s = mgr.active;
   const key = s ? enableKey(s.spec) : null;
   if (!key) return status("enable secret: needs a device tab");
-  if (!credPassEl.value) return status("enable secret: type it in the 🔑 field first (vault unlocked)");
+  if (!credPassEl.value) return status("enable secret: type it in the vault window first");
   try {
     await invoke("vault_set", { id: key, secret: credPassEl.value });
     credPassEl.value = "";
@@ -834,23 +868,24 @@ function clickBtn(id: string) {
 function buildCommands(): PaletteCommand[] {
   const cmds: PaletteCommand[] = [
     { title: "New local shell tab", hint: "⌘T", run: openLocal },
-    { title: "Connect SSH…", hint: "focus bar", run: () => targetEl.focus() },
+    { title: "New session…", hint: "SSH, Telnet, TCP, serial", run: () => openConnect() },
+    { title: "Quick connect", run: () => quickEl.focus() },
     { title: "Serial: rescan ports", run: () => void rescanPorts() },
     { title: "Find in scrollback", hint: "⌘F", run: openSearch },
-    { title: "Toggle broadcast (cast)", run: () => clickBtn("cast") },
-    { title: "Toggle paste-guard", run: () => clickBtn("guard") },
+    { title: "Toggle broadcast", run: () => clickBtn("cast") },
+    { title: "Toggle paste-guard", run: () => doGuard() },
     { title: "Toggle logging (active tab)", run: () => clickBtn("log") },
     { title: "Toggle recording (active tab)", run: () => clickBtn("rec") },
-    { title: "Toggle split pane", hint: "⌘D", run: () => mgr.toggleSplit() },
-    { title: "Toggle keyword highlight", run: () => clickBtn("hl") },
-    { title: "Toggle light / dark", run: () => clickBtn("theme") },
+    { title: "Toggle split pane", hint: "⌘D", run: doSplit },
+    { title: "Toggle keyword highlight", run: () => doHighlight() },
+    { title: "Toggle light / dark", run: () => doTheme() },
     { title: "Open SFTP browser", run: doSftp },
     { title: "Open snippets", run: openSnippets },
     { title: "Open macros (expect/send)", run: openMacros },
     { title: "Open triggers", run: openTriggers },
     { title: "Open tunnels (port-forward / SOCKS)", run: openTunnels },
     { title: "Open config snapshots / diff", run: openConfigs },
-    { title: "Open logs & casts", run: openEvidence },
+    { title: "Open logs & recordings", run: openEvidence },
     {
       title: mgr.isAutoReconnect ? "Auto-reconnect: ON → turn off" : "Auto-reconnect dropped links",
       run: () => status(mgr.setAutoReconnect(!mgr.isAutoReconnect) ? "auto-reconnect ON" : "auto-reconnect off"),
@@ -866,13 +901,13 @@ function buildCommands(): PaletteCommand[] {
       run: () => openXfer(mgr.active ? { id: mgr.active.id, title: mgr.active.title } : null, status),
     },
     { title: "Sessions: import hosts from ~/.ssh/config", run: () => void importSshConfig() },
-    { title: "Vault: store 🔑 field as ENABLE secret (active tab)", run: () => void storeEnable() },
+    { title: "Vault: save an enable secret (active tab)", run: openVault },
     { title: "Vault: type ENABLE secret into active tab", run: () => void typeEnable() },
     ...agentCommands(),
     { title: "Open netssh console", run: openBridge },
-    { title: "Open copilot (ai)", run: openCopilot },
-    { title: "Save active session to tree (★)", run: () => clickBtn("save") },
-    { title: "Vault: unlock / lock", run: () => clickBtn("vaultBtn") },
+    { title: "Open copilot", run: openCopilot },
+    { title: "Save active session to sidebar", run: () => void saveActive() },
+    { title: "Open vault", run: () => openVault() },
   ];
   for (const t of mgr.list()) {
     cmds.push({ title: `Tab: ${t.title}`, hint: t.active ? "active" : "", run: () => mgr.activate(t.id) });
@@ -883,6 +918,99 @@ function buildCommands(): PaletteCommand[] {
   return cmds;
 }
 initPalette(buildCommands);
+
+// --- toolbar: shortcuts and menus ------------------------------------------
+
+document.getElementById("splitBtn")!.addEventListener("click", doSplit);
+// These buttons act on the terminal, so pressing one leaves the keyboard there;
+// otherwise the next command typed goes nowhere.
+for (const id of ["toolbar", "tabstrip"]) {
+  document.getElementById(id)!.addEventListener("mousedown", (e) => {
+    if ((e.target as HTMLElement).closest("button")) e.preventDefault();
+  });
+}
+document.getElementById("findBtn")!.addEventListener("click", openSearch);
+const key = (k: string) => (IS_MAC ? "⌘" : "Ctrl+Shift+") + k;
+const focusTerm = () => mgr.active?.focus();
+
+menuButton(document.getElementById("sessionMenu")!, () => {
+  const s = mgr.active;
+  const none = !s;
+  const ssh = !!mgr.activeSsh();
+  const wire = s?.spec.kind === "serial" || s?.spec.kind === "tcp";
+  return [
+    { label: "New session…", run: () => openConnect() },
+    { label: "New local shell", hint: key("T"), run: openLocal },
+    { label: "Save to sidebar…", disabled: none, run: () => void saveActive() },
+    { label: "Reconnect", disabled: !s?.closed, run: () => void mgr.reconnect(s!.id) },
+    { label: "Close", hint: key("W"), disabled: none, run: () => mgr.closeActive() },
+    "-",
+    { label: "Find…", hint: key("F"), disabled: none, run: openSearch },
+    { label: "Split view", hint: key("D"), checked: mgr.isSplit, disabled: mgr.count < 2, run: doSplit },
+    { label: "Broadcast typing", checked: mgr.isBroadcasting, disabled: none, run: () => clickBtn("cast") },
+    "-",
+    { label: "Log to file", checked: !!s && mgr.isLogging(s.id), disabled: none, run: () => clickBtn("log") },
+    { label: "Log as plain text", disabled: none || mgr.isLogging(s!.id), run: () => void togglePlainLog() },
+    { label: "Record session", checked: !!s && mgr.isRecording(s.id), disabled: none, run: () => clickBtn("rec") },
+    "-",
+    { label: "Type enable secret", disabled: none || s!.spec.kind === "local", run: () => void typeEnable() },
+    { label: "Browse files (SFTP)…", disabled: !ssh, run: doSftp },
+    {
+      label: "Send file (XMODEM / YMODEM)…",
+      disabled: !wire,
+      run: () => openXfer(mgr.active ? { id: mgr.active.id, title: mgr.active.title } : null, status),
+    },
+    { label: "Send Break", disabled: s?.spec.kind !== "serial", run: () => void serialBreak() },
+  ];
+}, focusTerm);
+
+menuButton(document.getElementById("toolsMenu")!, () => [
+  { label: "Command palette…", hint: key("K"), run: openPalette },
+  "-",
+  { heading: "Automate" },
+  { label: "Snippets…", run: openSnippets },
+  { label: "Macros…", run: openMacros },
+  { label: "Triggers…", run: openTriggers },
+  { heading: "Change window" },
+  { label: "Capture config before", disabled: !mgr.active, run: captureBefore },
+  { label: "Capture config after, and compare", disabled: !mgr.active, run: captureAfter },
+  { label: "Config snapshots…", run: openConfigs },
+  { heading: "Network" },
+  { label: "Tunnels…", run: openTunnels },
+  { label: "netssh console…", run: openBridge },
+  { label: "Copilot…", run: openCopilot },
+  { heading: "Evidence" },
+  { label: "Logs & recordings…", run: openEvidence },
+], focusTerm);
+
+menuButton(document.getElementById("settingsMenu")!, () => [
+  { label: "Dark appearance", checked: isDark(), run: doTheme },
+  { label: "Larger text", hint: key("+"), run: () => mgr.setFontSize(setGlobalFontSize(currentFontSize() + 1)) },
+  { label: "Smaller text", hint: key("−"), run: () => mgr.setFontSize(setGlobalFontSize(currentFontSize() - 1)) },
+  { label: "Highlight keywords", checked: isHighlight(), run: doHighlight },
+  "-",
+  { label: "Confirm multi-line pastes", checked: guardOn, run: doGuard },
+  {
+    label: "Reconnect dropped sessions",
+    checked: mgr.isAutoReconnect,
+    run: () => status(mgr.setAutoReconnect(!mgr.isAutoReconnect) ? "Auto-reconnect on" : "Auto-reconnect off"),
+  },
+  "-",
+  { label: "Vault…", run: openVault },
+  { label: "Import hosts from ~/.ssh/config", run: () => void importSshConfig() },
+  { label: "Evidence folder…", run: () => void chooseEvidenceDir() },
+  { label: "Turn evidence encryption on or off", run: () => void toggleSeal() },
+  "-",
+  ...agentCommands().map((c) => ({ label: c.title, run: c.run })),
+], focusTerm);
+
+initConnect({
+  folders: () => [...new Set(saved.map((s) => s.folder).filter((f): f is string => !!f))].sort(),
+  open: (r) => {
+    void mgr.open(r.spec, r.title, r.env);
+    if (r.save) save({ ...specToSaved(r.spec, r.title, r.folder), env: r.env || undefined });
+  },
+});
 
 initCopilot({
   context: () => mgr.activeContext(),

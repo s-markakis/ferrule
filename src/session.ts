@@ -8,7 +8,7 @@ import type { Spec, Env } from "./types";
 import { specTitle } from "./types";
 import { highlight, isHighlight } from "./highlight";
 import type { Device } from "./detect";
-import { detectPrompt, stripAnsi } from "./detect";
+import { detectPrompt, ansiStripper, currentLine } from "./detect";
 import { atPager } from "./capture";
 import { termTheme } from "./theme";
 import { shortcutFor, IS_MAC } from "./keys";
@@ -60,6 +60,7 @@ export class Session {
   // whether a prompt was ever seen on it (i.e. it really came up).
   openedAt = Date.now();
   established = false;
+  private strip = ansiStripper();
   private unacked = 0; // rendered bytes not yet reported to the backend
   // An in-flight capture(): output accumulates until a prompt follows a pause.
   private cap: {
@@ -110,6 +111,8 @@ export class Session {
       if (sel) void navigator.clipboard?.writeText(sel).catch(() => {});
     });
 
+    this.followOutput();
+
     // ⌘V paste: intercept before xterm so the guard can confirm.
     this.el.addEventListener(
       "paste",
@@ -144,8 +147,9 @@ export class Session {
         this.unacked = 0;
       }
     });
-    this.sniff(text);
-    this.feedLines(stripAnsi(text));
+    const clean = this.strip(text);
+    this.sniff(clean);
+    this.feedLines(clean);
   }
 
   // Accumulate stripped output: emit each complete line to onLine (triggers),
@@ -207,10 +211,10 @@ export class Session {
   private capSettled() {
     const c = this.cap;
     if (!c) return;
-    const last = c.buf.slice(c.buf.lastIndexOf("\n") + 1);
+    const last = currentLine(c.buf);
     if (atPager(last)) {
       this.send(" ");
-    } else if (detectPrompt(last.replace(/\r/g, "")) && c.buf.includes("\n")) {
+    } else if (detectPrompt(last) && c.buf.includes("\n")) {
       c.done(c.buf);
     }
     // otherwise: still mid-output, or a prompt we don't recognise — keep
@@ -273,6 +277,7 @@ export class Session {
     this.unacked = 0;
     this.device = "unknown";
     this.tail = "";
+    this.strip = ansiStripper();
     this.lineBuf = "";
     for (const m of this.marks) m.dispose();
     this.marks = [];
@@ -290,10 +295,9 @@ export class Session {
     this.waiters = [];
   }
 
-  private sniff(text: string) {
-    this.tail = (this.tail + stripAnsi(text)).slice(-256);
-    const line = this.tail.slice(this.tail.lastIndexOf("\n") + 1);
-    const d = detectPrompt(line);
+  private sniff(clean: string) {
+    this.tail = (this.tail + clean).slice(-256);
+    const d = detectPrompt(currentLine(this.tail));
     if (d) {
       this.established = true;
       this.markPrompt(); // a prompt == a command boundary worth jumping to
@@ -355,11 +359,36 @@ export class Session {
   }
 
   fitResize() {
+    // Minimised or hidden: fitting to a zero-sized box would shrink the remote
+    // terminal to nothing and re-wrap its output for good.
+    if (this.el.clientWidth < 40 || this.el.clientHeight < 20) return;
     try {
       this.fit.fit();
     } catch {
       /* not laid out yet */
     }
+  }
+
+  // xterm takes every scroll of its viewport for the user's, but the browser also
+  // scrolls it by itself: it clamps the position when the window grows. That left
+  // the prompt out of view. So: if the end was in view and nobody touched the
+  // wheel or the scrollbar, go back to the end.
+  private followOutput() {
+    let touched = 0;
+    let atEnd = true;
+    const now = () => (touched = Date.now());
+    this.el.addEventListener("wheel", now, { capture: true, passive: true });
+    this.el.addEventListener("mouseup", now, true);
+    this.el.addEventListener("keydown", now, true);
+    const viewport = this.el.querySelector(".xterm-viewport");
+    viewport?.addEventListener("mousedown", () => (touched = Infinity)); // scrollbar drag
+    this.el.addEventListener("scroll", () => {
+      const b = this.term.buffer.active;
+      atEnd = b.viewportY === b.baseY;
+    }, true); // before xterm's own handler
+    viewport?.addEventListener("scroll", () => { // after it
+      if (atEnd && Date.now() - touched > 250) this.term.scrollToBottom();
+    });
   }
 
   focus() {

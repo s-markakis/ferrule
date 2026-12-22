@@ -1,6 +1,9 @@
 // Prevents an extra console window on Windows in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+// Only the Unix socket calls the dispatcher (see control::start); it still
+// compiles on Windows so its tests run there.
+#[cfg_attr(not(unix), allow(dead_code))]
 mod control;
 mod copilot;
 mod evidence;

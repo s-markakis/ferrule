@@ -74,7 +74,18 @@ macOS is the primary target and the one tested by hand.
 
 ## Install
 
-ferrule is built from source; there are no public downloads yet. You need Rust
+### Download (Apple Silicon Mac)
+
+Get the `.dmg` from the [latest release](https://github.com/s-markakis/ferrule/releases/latest)
+and drag ferrule to Applications.
+
+The build is not notarized by Apple, so macOS blocks it the first time. Try to
+open it once, then go to **System Settings → Privacy & Security → Open Anyway**.
+The release notes give the SHA-256 of the file.
+
+### Build from source
+
+For Intel Macs, Linux and Windows, or if you prefer your own build. You need Rust
 (stable), Node 20 or newer, and on macOS the Xcode command-line tools.
 
 ```sh
@@ -583,8 +594,11 @@ scripts/              layout check, smoke test, release, README pictures
 refuses to run unless the Developer ID identity and notarization credentials are
 in the environment (`APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`,
 `APPLE_TEAM_ID`), then verifies the result with `codesign`, `spctl` and
-`stapler`. An unsigned build is fine for your own machine; anything you hand to
-someone else should go through this.
+`stapler`.
+
+v0.2.0 did not go through it: it is ad-hoc signed and not notarized, because
+there is no Developer ID certificate yet. A release like that must say so in its
+notes, with the **Open Anyway** steps and the SHA-256.
 
 ---
 

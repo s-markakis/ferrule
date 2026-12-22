@@ -4,6 +4,8 @@
 // Only the Unix socket calls the dispatcher (see control::start); it still
 // compiles on Windows so its tests run there.
 #[cfg_attr(not(unix), allow(dead_code))]
+mod backup;
+mod chain;
 mod control;
 mod copilot;
 mod evidence;
@@ -15,10 +17,13 @@ mod sftp;
 mod snippets;
 mod sshargs;
 mod sshconfig;
+#[cfg(all(test, unix))]
+mod sshd_test;
 mod tcp;
 mod textlog;
 mod transport;
 mod tunnels;
+mod update;
 mod vault;
 mod xmodem;
 
@@ -627,6 +632,90 @@ fn evidence_dir_set(dir: String, app: tauri::AppHandle) -> Result<String, String
     Ok(root.to_string_lossy().into_owned())
 }
 
+#[derive(Serialize)]
+struct Fleet {
+    devices: Vec<backup::Device>,
+    /// The router-backup command, if there is one to run.
+    command: Option<PathBuf>,
+    /// rbo's key is wrapped with a passphrase.
+    locked: bool,
+    scheduler: Option<bool>,
+}
+
+fn rbo_file(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    Ok(dir.join("rbo-command"))
+}
+
+fn rbo_command(app: &tauri::AppHandle) -> Option<PathBuf> {
+    let chosen = std::fs::read_to_string(rbo_file(app).ok()?).ok();
+    backup::find(chosen.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+}
+
+#[tauri::command(async)]
+fn backup_fleet(app: tauri::AppHandle) -> Result<Fleet, String> {
+    let root = backup::root().ok_or("no home directory")?;
+    Ok(Fleet {
+        devices: backup::fleet(&root).map_err(|e| format!("{e:#}"))?,
+        command: rbo_command(&app),
+        locked: backup::needs_passphrase(&root),
+        scheduler: backup::scheduler_running(),
+    })
+}
+
+#[tauri::command(async)]
+fn backup_run(
+    name: String,
+    action: backup::Action,
+    pass: Option<String>,
+    app: tauri::AppHandle,
+) -> Result<String, String> {
+    let pass = pass.map(zeroize::Zeroizing::new);
+    let root = backup::root().ok_or("no home directory")?;
+    let bin = rbo_command(&app).ok_or("the router-backup command was not found")?;
+    backup::run(
+        &bin,
+        &root,
+        &name,
+        &action,
+        pass.as_ref().map(|p| p.as_str()),
+    )
+    .map_err(|e| format!("{e:#}"))
+}
+
+/// Remember where router-backup is. Empty goes back to the usual places.
+#[tauri::command]
+fn backup_locate(path: String, app: tauri::AppHandle) -> Result<(), String> {
+    let p = std::path::Path::new(&path);
+    if !(path.is_empty() || p.is_absolute() && p.is_file()) {
+        return Err(format!("no such file: {path}"));
+    }
+    write_private(&rbo_file(&app)?, path.as_bytes())
+}
+
+#[tauri::command(async)]
+fn update_check() -> Result<Option<String>, String> {
+    update::check().map_err(|e| format!("{e:#}"))
+}
+
+/// Open the release page of `version` in the browser.
+#[tauri::command]
+fn update_open(version: String) -> Result<(), String> {
+    let url = update::page(&version).map_err(|e| e.to_string())?;
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener)
+        .arg(url)
+        .spawn()
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
 /// Host aliases from `~/.ssh/config`, as saved sessions for the tree.
 #[tauri::command]
 fn ssh_config_import() -> Result<Vec<SavedSession>, String> {
@@ -813,6 +902,33 @@ fn evidence_list(kind: String, app: tauri::AppHandle) -> Result<Vec<EvidenceFile
     }
     out.sort_by_key(|f| std::cmp::Reverse(f.mtime));
     Ok(out)
+}
+
+/// The evidence folder, and the key that signs its chain.
+fn chain_paths(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf), String> {
+    let logs = evidence_dir(app, "logs")?;
+    let root = logs.parent().ok_or("no evidence folder")?.to_path_buf();
+    let config = app.path().app_config_dir().map_err(|e| e.to_string())?;
+    Ok((root, config.join("sign_key.bin")))
+}
+
+#[tauri::command(async)]
+fn chain_verify(app: tauri::AppHandle) -> Result<chain::Report, String> {
+    let (root, key) = chain_paths(&app)?;
+    chain::verify(&root, &chain::public_key(&key)).map_err(|e| format!("{e:#}"))
+}
+
+/// Whether signing will create the key (so the passphrase is asked for twice).
+#[tauri::command]
+fn chain_has_key(app: tauri::AppHandle) -> Result<bool, String> {
+    Ok(chain_paths(&app)?.1.exists())
+}
+
+#[tauri::command(async)]
+fn chain_sign(passphrase: String, app: tauri::AppHandle) -> Result<chain::Report, String> {
+    let pass = zeroize::Zeroizing::new(passphrase);
+    let (root, key) = chain_paths(&app)?;
+    chain::sign(&root, &key, &pass).map_err(|e| format!("{e:#}"))
 }
 
 const EVIDENCE_READ_CAP: u64 = 256 * 1024;
@@ -1142,6 +1258,9 @@ fn main() {
             evidence_list,
             evidence_read,
             evidence_reveal,
+            chain_verify,
+            chain_has_key,
+            chain_sign,
             snapshot_save,
             evidence_seal_get,
             evidence_seal_set,
@@ -1169,7 +1288,12 @@ fn main() {
             xfer_cancel,
             ssh_config_import,
             evidence_dir_get,
-            evidence_dir_set
+            evidence_dir_set,
+            backup_fleet,
+            backup_run,
+            backup_locate,
+            update_check,
+            update_open
         ])
         .run(tauri::generate_context!())
         .expect("error while running ferrule");

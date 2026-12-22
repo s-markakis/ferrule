@@ -69,9 +69,18 @@ fn base_args(c: &Conn) -> Result<Vec<String>> {
     c.target.finish(a).map_err(|e| anyhow!(e))
 }
 
+const UTF8_LOCALE: &str = if cfg!(target_os = "macos") {
+    "en_US.UTF-8"
+} else {
+    "C.UTF-8"
+};
+
 fn run_sftp(args: &[String], batch: &str) -> Result<String> {
     let mut child = Command::new(sftp_path())
         .args(args)
+        // An app started from the Finder has no locale, and in the C locale sftp
+        // prints non-ASCII names as octal escapes that no longer name the file.
+        .env("LC_ALL", UTF8_LOCALE)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -133,7 +142,9 @@ fn parse_ls(out: &str) -> Vec<Entry> {
                 name.truncate(i); // drop symlink target
             }
         }
-        if name == "." || name == ".." {
+        // A name is one path component. The server chooses it and downloads are
+        // saved under it, so one with a slash could land anywhere.
+        if name == "." || name == ".." || name.contains('/') {
             continue;
         }
         entries.push(Entry {
@@ -147,7 +158,8 @@ fn parse_ls(out: &str) -> Vec<Entry> {
 }
 
 pub fn list(c: &Conn, path: &str) -> Result<Vec<Entry>> {
-    let out = run_sftp(&base_args(c)?, &format!("ls -l {}\n", q(path)?))?;
+    // `ls <dir>` would print each entry with the directory in front of it.
+    let out = run_sftp(&base_args(c)?, &format!("cd {}\nls -l\n", q(path)?))?;
     Ok(parse_ls(&out))
 }
 
@@ -197,6 +209,17 @@ mod tests {
                    drwxr-xr-x 2 u g 4096 Jan 1 00:00 ..\n\
                    sftp> ls -l\n";
         assert_eq!(parse_ls(out).len(), 0);
+    }
+
+    #[test]
+    fn a_server_cannot_name_a_path() {
+        let row =
+            |n: &str| format!("-rw-r--r--    1 0        0              10 Jan  1 00:00 {n}\n");
+        let out: String = ["ok", "../../.ssh/authorized_keys", "/etc/passwd", ".."]
+            .map(row)
+            .concat();
+        let names: Vec<_> = parse_ls(&out).into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["ok"]);
     }
 
     #[test]

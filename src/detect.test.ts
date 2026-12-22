@@ -14,6 +14,12 @@ describe("detectPrompt", () => {
     expect(detectPrompt("[admin@hAP] /interface>")).toBe("mikrotik");
   });
 
+  it("classifies Junos, and its config mode only under [edit]", () => {
+    expect(detectPrompt("admin@mx1>")).toBe("junos");
+    expect(detectPrompt("admin@mx1#", "[edit protocols ospf]")).toBe("junos-config");
+    expect(detectPrompt("root@box#", "")).toBeNull();
+  });
+
   it("does not mistake a shell prompt for Cisco", () => {
     expect(detectPrompt("user@host:~$")).toBe("linux");
     expect(detectPrompt("root@box:/etc#")).toBe("linux");

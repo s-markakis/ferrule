@@ -86,6 +86,14 @@ export class SessionManager {
     }));
   }
 
+  all(): Session[] {
+    return [...this.sessions.values()];
+  }
+
+  get broadcastGroup(): Set<string> {
+    return this.broadcasting ? new Set(this.group) : new Set();
+  }
+
   activateIndex(i: number) {
     const id = [...this.sessions.keys()][i];
     if (id) this.activate(id);
@@ -386,6 +394,13 @@ export class SessionManager {
 
   // Manual reconnect (⟳): a deliberate retry, so the failure count starts over.
   async reconnect(id: string) {
+    this.activate(id);
+    await this.reconnectQuietly(id);
+  }
+
+  // For a reconnect nobody clicked: it must not come to the front, or what is
+  // being typed in another tab would go to this device.
+  async reconnectQuietly(id: string) {
     this.reconnectAttempts.delete(id);
     await this.respawn(id);
   }
@@ -395,10 +410,11 @@ export class SessionManager {
     if (!s) return;
     s.reopen();
     s.term.write("\r\n\x1b[2m[reconnecting…]\x1b[0m\r\n");
-    this.activate(id);
     await this.spawnBackend(s);
     this.renderTabs();
+    if (id !== this.activeId) return;
     s.focus();
+    this.onActiveChange(s);
   }
 
   setFontSize(px: number) {

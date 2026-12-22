@@ -1,6 +1,61 @@
 import { invoke } from "@tauri-apps/api/core";
 import { askSecret } from "./ask";
 
+interface ChainReport {
+  entries: number;
+  broken: number | null;
+  changed: string[];
+  missing: string[];
+  unlisted: string[];
+  signed: number | null;
+  signed_at: string;
+  signature_error: string;
+  fingerprint: string;
+}
+
+// The verdict first, then every file it is about.
+export function chainText(r: ChainReport): string {
+  const some = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+  const out: string[] = [];
+  if (r.broken) out.push(`ALTERED: line ${r.broken} of chain.jsonl doesn't follow from the one before it. Nothing from there on can be trusted.`);
+  if (r.signature_error) out.push(`SIGNATURE NOT VALID: ${r.signature_error}.`);
+  if (r.changed.length) out.push(`CHANGED since it was captured:\n  ${r.changed.join("\n  ")}`);
+  if (r.missing.length) out.push(`MISSING:\n  ${r.missing.join("\n  ")}`);
+  if (!out.length) out.push(r.entries ? `OK: ${some(r.entries, "file")} exactly as captured.` : "No evidence captured yet.");
+  if (r.signed) {
+    out.push(`Signed up to entry ${r.signed}, ${r.signed_at}.${r.entries > r.signed ? ` ${some(r.entries - r.signed, "newer file")} not signed yet.` : ""}`);
+  } else if (r.entries && !r.signature_error) {
+    out.push("Not signed. Without a signature, someone who can write to this folder could rebuild the chain.");
+  }
+  if (r.unlisted.length) out.push(`Not in the chain (still being written, or from before ferrule kept one):\n  ${r.unlisted.join("\n  ")}`);
+  if (r.fingerprint) out.push(`Signing key SHA-256:\n  ${r.fingerprint}`);
+  return out.join("\n\n");
+}
+
+async function verifyChain() {
+  status("checking…");
+  try {
+    $("evView").textContent = chainText(await invoke<ChainReport>("chain_verify"));
+    status("");
+  } catch (e) {
+    status(`${e}`);
+  }
+}
+
+async function signChain() {
+  try {
+    const first = !(await invoke<boolean>("chain_has_key"));
+    const pass = await askSecret("Sign evidence", first ? "Choose a passphrase for a new signing key. Every signature will need it." : "Enter the signing key's passphrase.");
+    if (!pass) return;
+    if (first && (await askSecret("Sign evidence", "Type the passphrase again.")) !== pass) return void status("the passphrases differ; nothing was signed");
+    status("signing…");
+    $("evView").textContent = chainText(await invoke<ChainReport>("chain_sign", { passphrase: pass }));
+    status("signed");
+  } catch (e) {
+    status(`${e}`);
+  }
+}
+
 // Browse the session logs and asciinema casts ferrule has captured, without
 // leaving the app — list, view a log's tail, reveal in Finder, and copy the
 // `asciinema play` command for a cast.
@@ -126,6 +181,8 @@ function close() {
 
 export function initEvidence() {
   $("evClose").addEventListener("click", close);
+  $("evVerify").addEventListener("click", () => void verifyChain());
+  $("evSign").addEventListener("click", () => void signChain());
   const tabs = $("evTabs");
   tabs.addEventListener("click", (e) => {
     const t = e.target as HTMLElement;

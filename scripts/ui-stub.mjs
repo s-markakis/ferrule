@@ -31,10 +31,25 @@ export function stubTauri() {
     blob_load: (a) =>
       a.key === "workspace"
         ? JSON.stringify({ tabs: [tab("core-rtr-01", "prod"), tab("dist-sw-01", "prod"), tab("chr-lab", "lab")], activeIndex: 0, split: false, secondaryIndex: null })
-        : "",
+        : a.key === "backup_seen"
+          ? JSON.stringify({ "core-rtr-01": "a", "chr-lab": "a" })
+          : "",
     vault_status: { exists: true, unlocked: false, count: 0 },
     list_serial_ports: ["/dev/cu.usbserial-110"],
     agent_state: { enabled: false, send: false },
+    backup_fleet: {
+      command: null,
+      locked: false,
+      scheduler: false,
+      devices: [
+        ["core-rtr-01", "10.0.0.1", "Hotel", "0 3 * * *", [["1", "a"], ["2", "b"]]],
+        ["chr-lab", "192.168.88.1", "Lab", "*/20 1-5 * * 1,3,5", [["1", "a"], ["2", ""]]],
+        ["a-device-with-a-really-long-name-01", "2001:db8:ffff:ffff:ffff:ffff:ffff:1", "", "", []],
+      ].map(([name, host, site, schedule, runs]) => ({
+        name, host, site, schedule, kind: "mikrotik",
+        attempts: runs.map(([id, sha]) => ({ id, at: `2026-12-2${id}T03:00:00Z`, ok: !!sha, sha, stored: !!sha, error: sha ? "" : "Connection timed out (after 2 attempts)" })),
+      })),
+    },
   };
   let n = 0;
   const cbs = {};

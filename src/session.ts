@@ -8,7 +8,7 @@ import type { Spec, Env } from "./types";
 import { specTitle } from "./types";
 import { highlight, isHighlight } from "./highlight";
 import type { Device } from "./detect";
-import { detectPrompt, ansiStripper, currentLine } from "./detect";
+import { detectPrompt, ansiStripper, currentLine, lineAbove } from "./detect";
 import { atPager } from "./capture";
 import { termTheme } from "./theme";
 import { shortcutFor, IS_MAC } from "./keys";
@@ -69,6 +69,8 @@ export class Session {
     deadline: ReturnType<typeof setTimeout>;
     done: (out: string | null) => void;
   } | null = null;
+
+  private lastCapture: Promise<unknown> = Promise.resolve();
 
   constructor(id: string, spec: Spec, hooks: SessionHooks) {
     this.id = id;
@@ -193,7 +195,14 @@ export class Session {
   // recognised prompt; a pager in between is answered with a space. Resolves
   // null if no prompt shows up in time (or the session closes). The echoed
   // command and the final prompt are still in the text — see cleanCapture().
+  // Captures of one session run one after the other.
   capture(cmd: string, timeoutMs = 30000): Promise<string | null> {
+    const mine = this.lastCapture.then(() => this.captureNow(cmd, timeoutMs));
+    this.lastCapture = mine;
+    return mine;
+  }
+
+  private captureNow(cmd: string, timeoutMs: number): Promise<string | null> {
     if (this.cap || this.closed) return Promise.resolve(null);
     return new Promise((resolve) => {
       const done = (out: string | null) => {
@@ -214,7 +223,7 @@ export class Session {
     const last = currentLine(c.buf);
     if (atPager(last)) {
       this.send(" ");
-    } else if (detectPrompt(last) && c.buf.includes("\n")) {
+    } else if (detectPrompt(last, lineAbove(c.buf)) && c.buf.includes("\n")) {
       c.done(c.buf);
     }
     // otherwise: still mid-output, or a prompt we don't recognise — keep
@@ -232,6 +241,17 @@ export class Session {
       }, timeoutMs);
       this.waiters.push({ re, resolve, timer });
     });
+  }
+
+  // Send raw keys and return what came back once `until` matches, null on timeout.
+  async exchange(data: string, until: RegExp, timeoutMs: number): Promise<string | null> {
+    const hit = this.waitFor(until, timeoutMs);
+    this.send(data);
+    return (await hit) ? this.expectBuf : null;
+  }
+
+  get cols(): number {
+    return this.term.cols;
   }
 
   applyTheme() {
@@ -297,7 +317,7 @@ export class Session {
 
   private sniff(clean: string) {
     this.tail = (this.tail + clean).slice(-256);
-    const d = detectPrompt(currentLine(this.tail));
+    const d = detectPrompt(currentLine(this.tail), lineAbove(this.tail));
     if (d) {
       this.established = true;
       this.markPrompt(); // a prompt == a command boundary worth jumping to

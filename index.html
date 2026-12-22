@@ -73,6 +73,14 @@
             <button id="tabNew" class="tool" title="New local shell" aria-label="New local shell"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg></button>
           </div>
           <div id="banner" class="banner"></div>
+          <div id="chgBar" class="bar chgbar hidden" role="status">
+            <span id="chgText"></span>
+            <button id="chgApply" class="primary">Apply</button>
+            <button id="chgCheck">Check</button>
+            <button id="chgKeep" class="primary">Keep</button>
+            <button id="chgUndo">Undo</button>
+            <button id="chgDone">Done</button>
+          </div>
           <div id="castInputBar" class="bar castbar hidden">
             <span class="bar-label">Broadcast</span>
             <input id="castInput" class="mono" type="text" spellcheck="false" placeholder="Return: send to all · Shift-Return: one device at a time, stop on error" />
@@ -99,6 +107,8 @@
 
       <footer id="statusbar">
         <span id="sbMsg" role="status"></span>
+        <button id="sbDrift" class="hidden" title="Open backups and drift"></button>
+        <button id="sbUpdate" class="hidden" title="Open the release page"></button>
         <span id="sbInfo"></span>
       </footer>
     </div>
@@ -326,7 +336,11 @@
           <div id="evList" class="ev-list"></div>
           <pre id="evView" class="ev-view"></pre>
         </div>
-        <div id="evStatus" class="sftp-status"></div>
+        <div class="modal-actions">
+          <div id="evStatus" class="sftp-status"></div>
+          <button id="evVerify" title="Check that nothing was changed since it was captured">Verify</button>
+          <button id="evSign" title="Sign everything captured so far">Sign…</button>
+        </div>
       </div>
     </div>
 
@@ -365,6 +379,81 @@
           <pre id="cfgDiff" class="ev-view"></pre>
         </div>
         <div id="cfgStatus" class="sftp-status"></div>
+      </div>
+    </div>
+
+    <div id="bakModal" class="modal hidden">
+      <div class="modal-box ev-box">
+        <div class="modal-head">
+          <span class="modal-title">Backups and drift</span>
+          <button id="bakLocate">Locate router-backup…</button>
+          <button id="bakRefresh" title="Refresh" aria-label="Refresh">⟳</button>
+          <button id="bakClose" title="Close" aria-label="Close">✕</button>
+        </div>
+        <div id="bakNote" class="bak-note hidden"></div>
+        <div class="ev-body">
+          <div id="bakList" class="ev-list"></div>
+          <pre id="bakDiff" class="ev-view"></pre>
+        </div>
+        <div id="bakStatus" class="sftp-status" role="status"></div>
+      </div>
+    </div>
+
+    <div id="chgModal" class="modal hidden">
+      <div class="modal-box" role="dialog" aria-label="Change report">
+        <div class="modal-head">
+          <span id="chgTitle" class="modal-title"></span>
+          <button id="chgClose" title="Close" aria-label="Close">✕</button>
+        </div>
+        <div id="chgList" class="chg-list"></div>
+        <div class="modal-actions">
+          <button id="chgConfig">Compare configs</button>
+          <button id="chgUndoNow">Undo</button>
+          <button id="chgKeepAnyway" class="primary">Keep</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="rollModal" class="modal hidden">
+      <div class="modal-box ev-box" role="dialog" aria-label="Staged rollout">
+        <div class="modal-head">
+          <span class="modal-title">Staged rollout</span>
+          <button id="rollClose" title="Close" aria-label="Close">✕</button>
+        </div>
+        <div class="ev-body">
+          <div id="rollList" class="ev-list"></div>
+          <textarea id="rollLines" class="mono" spellcheck="false" aria-label="Commands" placeholder="One command per line. Cisco and Junos: config commands, without configure terminal.
+
+The first device gets them alone. If a line is rejected, or a neighbour, link or route is lost, that device is undone and the rest are left alone."></textarea>
+        </div>
+        <div class="field-row roll-opts">
+          <label>Undo after <input id="rollMinutes" type="text" inputmode="numeric" value="5" /> min</label>
+          <label>Wait <input id="rollSettle" type="text" inputmode="numeric" value="15" /> s, then check</label>
+          <label><input id="rollBatch" type="text" inputmode="numeric" value="3" /> at a time</label>
+          <button id="rollStop" class="hidden">Stop</button>
+          <button id="rollGo" class="primary hidden">Continue</button>
+          <button id="rollStart" class="primary">Start</button>
+        </div>
+        <div id="rollStatus" class="sftp-status" role="status"></div>
+      </div>
+    </div>
+
+    <div id="tblModal" class="modal hidden">
+      <div class="modal-box ev-box" role="dialog" aria-label="Tables">
+        <div class="modal-head">
+          <span class="modal-title">Tables</span>
+          <select id="tblWhat" aria-label="Table"></select>
+          <button id="tblRead" title="Read again" aria-label="Read again">⟳</button>
+          <button id="tblClose" title="Close" aria-label="Close">✕</button>
+        </div>
+        <div class="field-row roll-opts">
+          <input id="tblFilter" type="search" placeholder="Filter" aria-label="Filter rows" spellcheck="false" />
+          <label class="chk"><input id="tblAll" type="checkbox" /> All open devices</label>
+          <label class="chk"><input id="tblDiff" type="checkbox" /> Only differences</label>
+          <button id="tblCopy">Copy as CSV</button>
+        </div>
+        <div class="tbl-wrap"><table id="tblTable"></table></div>
+        <div id="tblStatus" class="sftp-status" role="status"></div>
       </div>
     </div>
 
